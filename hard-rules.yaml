@@ -29,3 +29,11 @@ interface_paths:
 change_kinds:
   dependency: R2          # đổi lockfile, dependency trong pyproject/package.json
   verifier_config: R2     # đổi cấu hình test/lint/typecheck
+# Node đổi UI (path khớp, không thuộc exclude) từ risk min_risk: nghiệm thu cần video do verifier quay, tức một hidden
+# e2e (kind e2e, harness:fe-e2e-hidden) của node PASS kèm video, rồi người duyệt xem video (ach approve
+# --watched-videos) trước deliver. Không quay được thì người vận hành WAIVER obligation=ACCEPTANCE_VIDEO (có lý do).
+acceptance_video:
+  min_risk: R1
+  paths: ["frontend/src/**"]
+  exclude: ["frontend/src/generated/**", "frontend/src/__hidden__/**", "frontend/src/**/*.test.ts",
+            "frontend/src/**/*.test.tsx", "frontend/src/test/**"]

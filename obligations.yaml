@@ -7,5 +7,6 @@ waivable:
   DEPENDENCY_RESCAN: {by: operator}
   CRITIC_INDEPENDENCE: {by: operator, note: "từ R2 critic phải khác agent executor"}
   PLAN_REVIEW: {by: operator, note: "ghi bởi ach freeze --waive-plan-review"}
+  ACCEPTANCE_VIDEO: {by: operator, note: "UI đổi mà không có video nghiệm thu từ hidden e2e; DEC nêu vì sao"}
 # Mọi obligation khác (kể cả RULE_COVERAGE, ACCEPTANCE_CRITERIA, HUMAN_RISK_ACCEPTANCE) không waive được.
 # ac=, layer=, regression= là waiver theo AC/tầng/test, không phải obligation; hết hiệu lực khi replan.
