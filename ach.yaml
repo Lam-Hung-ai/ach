@@ -5,7 +5,7 @@ repo: full_stack_ai_agent          # đường dẫn tương đối tới ACH ro
 template: ach-dev:v2               # template sbx có sẵn toolchain (ach template-build)
 # Nhánh của repo dự án dùng làm base khi tạo work item mới. Để trống thì lấy
 # nhánh đang checkout trong repo dự án.
-base_branch: ""
+base_branch: main
 rulesync_version: 51.0.0       # pin chính xác; nâng version thì chạy skills-sync --check trước
 # Xác thực của agent Claude trong sandbox:
 #   (bỏ trống)  API key qua proxy của sbx: `sbx secret set anthropic`; credential không vào VM (khuyến nghị).
