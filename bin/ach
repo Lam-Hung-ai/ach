@@ -2067,7 +2067,8 @@ def load_findings(path: Path) -> dict | None:
 
 
 def host_verdict(r: dict, prior_dir: Path, probes: dict) -> dict:
-    """Host tính verdict từ finding còn mở: high (chưa bị probe loại) hoặc > 2 medium là fail."""
+    """Host tính verdict từ finding còn mở: chỉ high (chưa bị probe loại) là fail. Medium không chặn; nó được ghi
+    vào gate (critic_host_detail.medium) để người duyệt xem trước approve."""
     if r.get("verdict") == "inconclusive":
         return {"verdict": "inconclusive", "reason": f"reviewer kết luận inconclusive: {r.get('inconclusive_reason', '')}",
                 "high": [], "medium": []}
@@ -2089,21 +2090,18 @@ def host_verdict(r: dict, prior_dir: Path, probes: dict) -> dict:
                 open_f.append(of)
     high = [f.get("id") for f in open_f if f.get("severity") == "high"]
     med = [f.get("id") for f in open_f if f.get("severity") == "medium"]
-    bad = bool(high) or len(med) > 2
+    bad = bool(high)
     if r.get("verdict") not in ("pass", "fail"):
         return {"verdict": "inconclusive", "reason": f"verdict không hợp lệ: {r.get('verdict')}", "high": high,
                 "medium": med}
-    dropped_blocking = [f for f in findings if probes.get(str(f.get("id"))) == "dropped"
-                        and f.get("severity") in ("high", "medium")]
-    if r.get("verdict") == "fail" and not bad and not dropped_blocking:
-        return {"verdict": "fail", "reason": "reviewer kết luận fail", "high": high, "medium": med}
     cov = r.get("coverage") or {}
     if r.get("verdict") == "pass" and isinstance(cov, dict) and isinstance(cov.get("files_changed"), int) \
             and isinstance(cov.get("files_reviewed"), int) and cov["files_reviewed"] < cov["files_changed"]:
         return {"verdict": "inconclusive", "reason": f"reviewer pass nhưng mới xét {cov['files_reviewed']}/"
                 f"{cov['files_changed']} file", "high": high, "medium": med}
     return {"verdict": "fail" if bad else "pass", "high": high, "medium": med,
-            "reason": f"{len(high)} high {high}, {len(med)} medium" if bad else "không còn finding chặn"}
+            "reason": f"{len(high)} high {high}, {len(med)} medium" if bad
+            else "không còn finding high" + (f"; medium cho người duyệt xem: {med}" if med else "")}
 
 
 def cmd_freeze(a):

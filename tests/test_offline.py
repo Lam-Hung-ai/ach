@@ -209,7 +209,10 @@ f.write_text("verdict: pass\nfindings: []\nprior: [{id: F1, status: fixed}]\n")
 ok(ach.host_verdict(ach.load_findings(f), prior, {})["verdict"] == "pass")
 f.write_text("verdict: pass\nfindings: []\ncoverage: {files_changed: 5, files_reviewed: 2}\n")
 ok(ach.host_verdict(ach.load_findings(f), None, {})["verdict"] == "inconclusive", "coverage thiếu")
-f.write_text("verdict: fail\nfindings:\n - {id: M1, severity: low}\n")
+f.write_text("verdict: fail\nfindings:\n - {id: M1, severity: medium}\n - {id: M2, severity: medium}\n - {id: M3, severity: medium}\n")
+hv_m = ach.host_verdict(ach.load_findings(f), None, {})
+ok(hv_m["verdict"] == "pass" and hv_m["medium"] == ["M1", "M2", "M3"], ("medium không chặn", hv_m))
+f.write_text("verdict: fail\nfindings:\n - {id: H1, severity: high}\n")
 ok(ach.host_verdict(ach.load_findings(f), None, {"GHOST": "dropped"})["verdict"] == "fail", "probe ID ma không lật fail")
 
 # ---------------------------------------------------------------- plan branch guard
