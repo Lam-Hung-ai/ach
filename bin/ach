@@ -1058,7 +1058,7 @@ def lint_contract(wid: str, commit: str, task_type: str) -> tuple[list[str], lis
                 acs.append(m.group(1))
                 if not [x for x in t if not x.startswith("code:")]:
                     errs.append(f"{m.group(1)} thiếu tag nguồn")
-                k = re.search(r"Kiểm:\s*([a-z]+)", line)
+                k = re.search(r"Kiểm:\s*([a-z0-9]+)", line)
                 if not k or k.group(1) not in KIEM_KINDS:
                     errs.append(f"{m.group(1)} thiếu 'Kiểm: <{'|'.join(KIEM_KINDS)}> — …'")
                 elif k.group(1) == "manual":
@@ -1823,7 +1823,7 @@ def diagnosis_result(text: str) -> str | None:
 
 
 def contract_ac_kinds(text: str | None) -> dict[str, str]:
-    return {m.group(1): m.group(2) for m in re.finditer(r"(?m)^-\s*\*\*(AC-\d+)\*\*.*?Kiểm:\s*([a-z]+)", text or "")}
+    return {m.group(1): m.group(2) for m in re.finditer(r"(?m)^-\s*\*\*(AC-\d+)\*\*.*?Kiểm:\s*([a-z0-9]+)", text or "")}
 
 
 def run_plan_checks(wid: str, state: dict, commit: str) -> dict:

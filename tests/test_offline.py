@@ -353,6 +353,8 @@ vst["nodes"]["T1"] = {"start_commit": ui_base, "candidate_commit": ui_head}
 ok(ach.video_required(vst, "T1") == ["frontend/src/features/x/a.tsx"], ach.video_required(vst, "T1"))
 ok(ach.video_required({**vst, "risk_class": "R0"}, "T1") == [], "dưới min_risk")
 
+ok(ach.contract_ac_kinds("- **AC-7** [req] Hai người thấy nhau. Kiểm: e2e — video") == {"AC-7": "e2e"}, "Kiểm: e2e")
+
 # ---------------------------------------------------------------- regression chỉ chạy khi đã chứa merged_commit
 rdir = ach.VAULT / "regression" / "OLD"
 (rdir / "files").mkdir(parents=True)
