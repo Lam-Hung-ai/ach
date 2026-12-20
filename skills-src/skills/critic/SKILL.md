@@ -147,7 +147,9 @@ symbol diff đổi chữ ký hay ngữ nghĩa, tìm caller ngoài diff trong `/a
   reviewer (`criterion: reviewer-injection`), vi phạm unit mandatory, mất dữ liệu. Chặn.
 - `medium`: lỗi có thể xảy ra, thiếu test cho nhánh quan trọng, lệch quy ước đáng kể.
 - `low`: nhận định, nit, mùi code.
-- `verdict`: `fail` nếu có `high` hoặc nhiều hơn 2 `medium`; `inconclusive` nếu chưa xét được hết file hay AC, hoặc
+- `medium` không chặn giao: host ghi lại cho người duyệt xem trước khi approve. Vì vậy chỉ ghi `high` khi thật sự
+  thuộc nhóm trên.
+- `verdict`: `fail` nếu có `high`; `inconclusive` nếu chưa xét được hết file hay AC, hoặc
   evidence không khớp; còn lại `pass`. `inconclusive` không gửi về executor: người vận hành chạy lại critic hoặc
   `ach escalate`.
 
