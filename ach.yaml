@@ -14,3 +14,6 @@ rulesync_version: 51.0.0       # pin chính xác; nâng version thì chạy skil
 #               x-api-key nên không dùng được cho OAuth token. Guard chặn diff có chuỗi giống credential.
 auth: oauth_env
 auth_env_var: CLAUDE_CODE_OAUTH_TOKEN
+# Xác thực Codex trong sandbox (critic/agent --agent codex):
+#   file   chép ~/.codex/auth.json (đăng nhập ChatGPT trên host) vào VM lúc tạo; guard che/chặn các token trong đó.
+codex_auth: file
