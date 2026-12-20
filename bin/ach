@@ -153,10 +153,11 @@ def staging() -> Path:
 
 
 def rev(path: Path) -> str:
-    if not (path / ".git").exists():
+    """Commit của repo chứa `path` (repo riêng hay thư mục con của monorepo); dirty chỉ xét thay đổi dưới `path`."""
+    if not path.exists() or git("rev-parse", "--is-inside-work-tree", cwd=path, check=False) != "true":
         return "no-git"
     head = git("rev-parse", "--short", "HEAD", cwd=path, check=False) or "no-commit"
-    dirty = git("status", "--porcelain", cwd=path, check=False)
+    dirty = git("status", "--porcelain", "--", ".", cwd=path, check=False)
     return f"{head}-dirty" if dirty else head
 
 
@@ -1568,8 +1569,8 @@ def cmd_doctor(a):
     for zone in (POLICY, HARNESS, VAULT, RUNTIME):
         line(zone.exists(), f"vùng {zone.name}")
     for z in (POLICY, HARNESS):
-        line((z / ".git").exists() and not rev(z).startswith("no-"), f"{z.name} là git repo có commit ({rev(z)})",
-             f"cd {z} && git add -A && git commit -m 'init'")
+        line(not rev(z).startswith("no-"), f"{z.name} đã commit trong git ({rev(z)})",
+             f"cd {z} && git add -A && git commit -m '…'")
     r = repo()
     agents = (r / "AGENTS.md").read_text() if (r / "AGENTS.md").exists() else ""
     line(MARK_START in agents, "AGENTS.md có vùng rào rulesync", "ach skills-sync")
