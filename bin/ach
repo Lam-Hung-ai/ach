@@ -537,8 +537,18 @@ def sbx_names() -> set[str]:
 
 
 def template_exists(tag: str) -> bool:
+    """`sbx template ls --json` trả {repository, tag} riêng (repository có tiền tố docker.io/library/)."""
     p = sbx("template", "ls", "--json", check=False)
-    return tag in (p.stdout or "")
+    try:
+        items = json.loads(p.stdout or "[]")
+    except json.JSONDecodeError:
+        return False
+    name, _, ver = tag.rpartition(":") if ":" in tag else (tag, "", "latest")
+    for it in items if isinstance(items, list) else []:
+        repo_ = str(it.get("repository", ""))
+        if str(it.get("tag")) == ver and (repo_ == name or repo_.endswith("/" + name)):
+            return True
+    return False
 
 
 def budget(kind: str) -> dict:
