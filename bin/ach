@@ -3078,8 +3078,10 @@ def run_verification(wid: str, state: dict, node: str | None, commit: str, mode:
             h["waived"] = True
     layers_req = thresholds()["classes"][state["risk_class"]]["layers"]
     own_pass = [h for h in hidden_results if not h.get("inherited") and not h.get("regression")]
+    own_bb = [h for h in own_pass if h.get("blackbox")]
     have = {r.get("layer") for r in results if r.get("outcome") == "pass"} | \
-        ({"C"} if own_pass and all(h["outcome"] == "pass" for h in own_pass) else set())
+        ({"C"} if own_pass and all(h["outcome"] == "pass" for h in own_pass) else set()) | \
+        ({"F"} if own_bb and all(h["outcome"] == "pass" for h in own_bb) else set())   # black-box: app thật qua HTTP/trình duyệt
     trace = build_trace(state, node, results, hidden_results, registry) if mode != "baseline" else []
     if mode == "baseline":
         mism = [h["id"] for h in hidden_results if h.get("expect_on_base") and h["outcome"] != h["expect_on_base"]]
