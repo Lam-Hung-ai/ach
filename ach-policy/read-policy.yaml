@@ -1,0 +1,6 @@
+# Phạm vi đọc. MVP: mọi vai agent đọc toàn bộ code của repo (bản sạch, không .env).
+# Ranh giới ghi do protected-paths.yaml và allowed_paths của plan quyết định.
+# Pilot không có dữ liệu restricted: `ach kg-check` chặn `access_class: restricted` trong repo dự án.
+# Khi có dữ liệu restricted thật, nó nằm ở store có ACL riêng (org-knowledge hoặc ach-policy), không ở đây.
+schema_version: 1
+default: whole_repo

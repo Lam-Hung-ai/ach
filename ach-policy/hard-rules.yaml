@@ -1,0 +1,39 @@
+# Quy tắc cứng: path bị chạm → risk class tối thiểu. Ghi đè điểm do agent đề xuất.
+# Glob kiểu gitignore, tính từ gốc repo dự án. Lấy class cao nhất trong các rule khớp.
+# Đổi file này: PR do Policy owner duyệt.
+schema_version: 1
+rules:
+  - {glob: "db/migrations/**", min: R3, reason: "schema migration"}
+  - {glob: "db/schema/**", min: R3, reason: "schema nguồn sự thật"}
+  - {glob: "backend/src/app/database/**", min: R3, reason: "session, transaction, bảng generated"}
+  - {glob: "backend/src/app/modules/auth/**", min: R3, reason: "authentication"}
+  - {glob: "backend/src/app/modules/authorization/**", min: R3, reason: "authorization"}
+  - {glob: "backend/src/app/modules/llm/crypto.py", min: R3, reason: "mã hóa secret của provider"}
+  - {glob: "backend/src/app/config/**", min: R2, reason: "cấu hình và secret"}
+  - {glob: "backend/src/app/common/**", min: R2, reason: "code dùng chung nhiều module"}
+  - {glob: "frontend/src/generated/**", min: R2, reason: "API client sinh từ contract"}
+  - {glob: "frontend/src/features/auth/**", min: R2, reason: "luồng đăng nhập"}
+  - {glob: "compose.yaml", min: R2, reason: "hạ tầng local"}
+  - {glob: "deploy/**", min: R2, reason: "hạ tầng"}
+# Sàn theo loại việc (task type), áp cả khi plan không chạm path nào ở trên.
+task_type_floor:
+  bug-fix: R1             # cần hidden test tái hiện
+  security-patch: R2      # luôn có plan-review và critic khác agent
+  migration: R3           # bất hồi trên dữ liệu thật; cần người duyệt
+# Path mà diff chạm thì contract phải có `## Interface delta` (đổi hành vi API công khai).
+interface_paths:
+  - "backend/src/app/modules/*/router.py"
+  - "backend/src/app/modules/*/schemas.py"
+  - "frontend/src/generated/**"
+# Một số loại thay đổi nâng class bất kể path (guard phát hiện):
+change_kinds:
+  dependency: R2          # đổi lockfile, dependency trong pyproject/package.json
+  verifier_config: R2     # đổi cấu hình test/lint/typecheck
+# Node đổi UI (path khớp, không thuộc exclude) từ risk min_risk: nghiệm thu cần video do verifier quay, tức một hidden
+# e2e (kind e2e, harness:fe-e2e-hidden) của node PASS kèm video, rồi người duyệt xem video (ach approve
+# --watched-videos) trước deliver. Không quay được thì người vận hành WAIVER obligation=ACCEPTANCE_VIDEO (có lý do).
+acceptance_video:
+  min_risk: R1
+  paths: ["frontend/src/**"]
+  exclude: ["frontend/src/generated/**", "frontend/src/__hidden__/**", "frontend/src/**/*.test.ts",
+            "frontend/src/**/*.test.tsx", "frontend/src/test/**"]

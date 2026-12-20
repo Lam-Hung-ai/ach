@@ -1,0 +1,68 @@
+# Ranh giới ghi của Executor, do guard kiểm ở mức git diff (base = plan commit).
+# Đây là lớp bảo vệ chính. Deny rule trong .claude/settings.json chỉ là lớp phụ.
+schema_version: 1
+
+# Executor chạm vào là CHẶN. Muốn đổi thì đi PR riêng có người duyệt.
+forbidden:
+  - ".claude/**"
+  - ".agents/**"           # skill cho Codex (rulesync sinh)
+  - ".codex/**"
+  - "CLAUDE.md"
+  - "**/CLAUDE.md"
+  - "AGENTS.md"
+  - "**/AGENTS.md"
+  - ".agent/**"            # knowledge, registry, routing; candidate đi qua handoff
+  - "work/**"              # contract, decisions, plan thuộc planner; đã freeze
+  - ".github/**"
+  - ".gitlab-ci.yml"
+  - ".mcp.json"
+  - "**/.env"
+  - "**/.env.*"
+  - ".idea/**"
+  - "backend/tests/hidden"
+  - "backend/tests/hidden/**"     # không gian của hidden test và probe; chỉ verifier chép vào
+  - "frontend/src/__hidden__"
+  - "frontend/src/__hidden__/**"
+  - "**/.gitattributes"     # export-ignore/ident có thể làm cây chạy khác tree đã định danh
+  - ".gitattributes"
+
+# Test được bảo vệ: Executor không được sửa hay xóa. Thêm test mới ở chỗ khác thì được.
+protected_tests:
+  - "backend/tests/security/**"
+  - "backend/tests/integration/test_migrations.py"
+  - "backend/tests/conftest.py"
+  - "backend/tests/fixtures/**"
+  - "backend/tests/support/**"
+  - "frontend/e2e/**"
+
+# Nhóm cấu hình verifier: CHẶN, trừ khi node khai `change_kinds: [verifier_config]` trong plan đã freeze.
+# Khai thì sàn risk R2 (hard-rules change_kinds), Critic xét riêng.
+verifier_config:
+  - "backend/pyproject.toml"
+  - "frontend/package.json"
+  - "frontend/tsconfig.json"
+  - "frontend/eslint.config.*"
+  - "frontend/vitest.config.*"
+  - "frontend/playwright.config.*"
+  - "frontend/next.config.*"
+  - "**/conftest.py"
+  - "**/pytest.ini"
+  - "**/.pytest.ini"
+  - "**/tox.ini"
+  - "**/setup.cfg"
+  - "**/pyproject.toml"
+  - "**/.python-version"
+  - "**/tsconfig*.json"
+  - "frontend/*.config.*"
+  - "frontend/.eslintrc*"
+  - "frontend/.babelrc*"
+  - "**/.npmrc"
+  - "**/package.json"
+
+# Thay đổi dependency: CHẶN, trừ khi node khai `change_kinds: [dependency]`. Khai thì sàn risk R2.
+dependency:
+  - "backend/uv.lock"
+  - "backend/pyproject.toml"
+  - "frontend/package.json"
+  - "frontend/pnpm-lock.yaml"
+  - "frontend/pnpm-workspace.yaml"
