@@ -150,6 +150,10 @@ ok(ach.build_trace(st, "T1", [{"id": "CHECK-BE-RUFF", "outcome": "pass"}], [], r
 row = ach.build_trace(st, "T1", [], [{"id": "H", "covers": ["AC-1"], "outcome": "pass", "blackbox": False}], reg)[0]
 ok(row["verdict"] == "Met" and row["basis"] == "hidden_inprocess" and not row["blackbox"], row)
 row = ach.build_trace(st, "T1", [], [{"id": "H", "covers": ["AC-1"], "outcome": "pass", "blackbox": True}], reg)[0]
+st_inv = {"plan": {"nodes": [{"id": "T1", "acceptance": [], "invariants": ["INV-1"]}]}}
+row = ach.build_trace(st_inv, "T1", [], [{"id": "H", "covers": ["INV-1"], "outcome": "pass", "inherited": True,
+                                          "blackbox": True}], reg)[0]
+ok(row["verdict"] == "Met" and row["basis"] == "hidden", ("INV kế thừa", row))
 ok(row["basis"] == "hidden" and row["blackbox"], row)
 
 # ---------------------------------------------------------------- lint và plan

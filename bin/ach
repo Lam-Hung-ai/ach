@@ -2677,7 +2677,9 @@ def build_trace(state: dict, node: str, results: list[dict], hidden: list[dict],
     behavioral = [r for r in results if r["outcome"] == "pass" and (registry.get(r["id"]) or {}).get("kind") == "test"
                   and (r.get("tests") or {}).get("total", 0) > 0]
     for ac in (pn.get("acceptance") or []) + (pn.get("invariants") or []):
-        cov = [h for h in own if ac in (h.get("covers") or [])]
+        # Bất biến: test hidden kế thừa (của node tổ tiên) cũng chạy trên chính candidate này, pass là bằng chứng thật.
+        pool = [h for h in hidden if not h.get("regression")] if str(ac).startswith("INV-") else own
+        cov = [h for h in pool if ac in (h.get("covers") or [])]
         if cov:
             outs = {h["outcome"] for h in cov}
             verdict = "Met" if outs == {"pass"} else ("Not Met" if outs & {"fail", "skipped", "not_collected"}
