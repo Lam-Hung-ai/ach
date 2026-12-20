@@ -2,7 +2,7 @@
 # không mô tả dự án hay policy.
 project: full_stack_ai_agent
 repo: full_stack_ai_agent          # đường dẫn tương đối tới ACH root
-template: ach-dev:v1               # template sbx có sẵn toolchain (ach template-build)
+template: ach-dev:v2               # template sbx có sẵn toolchain (ach template-build)
 # Nhánh của repo dự án dùng làm base khi tạo work item mới. Để trống thì lấy
 # nhánh đang checkout trong repo dự án.
 base_branch: ""
