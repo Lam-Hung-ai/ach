@@ -13,19 +13,35 @@ log() { printf '\n==> %s\n' "$*"; }
 log "Hệ điều hành"
 cat /etc/os-release | head -3
 
-log "Gói hệ thống"
-sudo apt-get update -qq
-sudo apt-get install -y -qq curl ca-certificates git gnupg lsb-release postgresql-common build-essential ripgrep iptables iproute2
+# Sandbox vừa khởi động có thể đang tự chạy apt: chờ nó xong thay vì tranh khóa.
+wait_apt() {
+  for _ in $(seq 1 300); do
+    if ! pgrep -x apt-get >/dev/null && ! pgrep -x apt >/dev/null && ! pgrep -x dpkg >/dev/null; then return 0; fi
+    sleep 2
+  done
+  echo "apt vẫn bận sau 10 phút" >&2; return 1
+}
+APT="sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600"
 
-log "PostgreSQL 18 (chỉ binary, không tạo cluster main)"
-echo "create_main_cluster = false" | sudo tee -a /etc/postgresql-common/createcluster.conf >/dev/null
-sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-sudo apt-get install -y -qq postgresql-18
+log "Gói hệ thống"
+wait_apt
+$APT update -qq
+# Image Docker Hardened thiếu `hostname`/`logger`: postinst của ssl-cert (postgresql-common cần) gọi chúng.
+$APT install -y -qq hostname bsdutils
+$APT install -y -qq curl ca-certificates git gnupg lsb-release build-essential ripgrep iptables iproute2
+
+log "PostgreSQL 18 (chỉ binary cho initdb/pg_ctl của test; image DHI có sẵn gói postgresql-18)"
+# Không dùng repo PGDG + postgresql-common: gói postgresql-18 của repo DHI xung đột với postgresql-client-common
+# của Debian. Gói DHI cài binary vào /usr/lib/postgresql/18/bin và không tạo cluster.
+wait_apt
+$APT install -y -qq postgresql-18
+test -x /usr/lib/postgresql/18/bin/initdb
 
 log "Node 24"
 if ! command -v node >/dev/null || [[ "$(node -v)" != v24.* ]]; then
   curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
-  sudo apt-get install -y -qq nodejs
+  wait_apt
+  $APT install -y -qq nodejs
 fi
 log "pnpm ${PNPM_VERSION}"
 sudo npm install --global "pnpm@${PNPM_VERSION}"
