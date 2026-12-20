@@ -54,11 +54,12 @@ ach doctor                                   # xem còn thiếu gì (Python ≥ 
 ach policy-sync --init deny-all --apply      # network deny-all + chỉ mở Anthropic; settings bảo mật; lỗi thì exit 1
 sbx daemon restart                           # để ssh.agentForwardingEnabled=false có hiệu lực
 sbx secret set anthropic                     # API key, proxy chèn vào; agent chỉ thấy sentinel (hoặc auth: oauth_env, dưới)
-ach template-build                           # ~10 phút: uv/Python 3.14 dùng chung, Node 24/pnpm, PostgreSQL 18, dbmate,
-                                             # user achapp/achrunner, /opt/ach-runner (pytest, httpx). Template cũ: dựng lại.
+ach template-build                           # ~15 phút: uv/Python 3.14, Node 24/pnpm, PostgreSQL 18, dbmate, Chromium +
+                                             # Playwright, MCP trình duyệt, codex, user achapp/achrunner. Template cũ: dựng lại.
 ach skills-sync                              # sinh skill vào repo dự án
-# commit ach-policy, ach-harness và khung ACH trong repo dự án (sandbox chỉ thấy file đã commit), rồi:
+# commit thay đổi của repo ach (harness, policy) và khung ACH trong repo dự án (sandbox chỉ thấy file đã commit), rồi:
 ach doctor
+ach smoke                                    # ~3–5 phút: chạy thử runner black-box API + e2e có video trên base
 ```
 
 Credential: **không** `/login` trong sandbox. Hai cách, chọn trong `ach.yaml`:
