@@ -162,6 +162,24 @@ Executor khai trong `/ach/handoff/attestations.yaml`: `test_changes` (mọi test
 AC/INV/DEC) và `obligations` (obligation `attested` của loại việc, kèm `evidence` không rỗng). Host kiểm định dạng và
 chép cho critic như dữ liệu không tin cậy.
 
+## Chạy nhanh (bài học lần chạy đầu, FEAT-1)
+
+Lần chạy R3 đầu tiên mất cả buổi chiều, chỉ khoảng 11% là viết code. Quy tắc để lần sau nhanh hơn:
+
+- **Chạy thử harness trước việc lớn:** sau mỗi lần sửa harness/template, chạy `ach smoke` (khoảng 5 phút). Lệnh này
+  dựng app thật trong sandbox verify, chạy một test API black-box và một kịch bản e2e có video (model giả `[chậm]`,
+  `[hỏi]`). Smoke fail thì sửa harness trước, đừng mở work item.
+- **`ach doctor --full`** kiểm thêm Codex còn gọi được (credit), nếu `ach.yaml` có `codex_auth: file`.
+- **Ít node:** plan 3–5 node (schema, backend, frontend). Mỗi node tốn cố định executor → verify → critic → review
+  và các node nối tiếp nhau.
+- **Critic chỉ chặn high;** medium ghi vào gate cho người duyệt. Fail quá 2 vòng thì `ach review` nhắc
+  `ach escalate`: người quyết, không lặp executor ↔ critic.
+- **Sửa harness giữa chừng không bắt replan:** approval fingerprint chỉ gồm plan, policy và `commands/checks.yaml`,
+  không gồm revision code harness. Waiver tầng (`layer=`) giữ qua replan; waiver `ac=`/`regression=` thì không.
+- **Chạy chuỗi dài tách khỏi phiên điều khiển:** `systemd-run --user --unit=ach-run --collect bash -lc '…'`, log ở
+  `runtime/run/`; kiểm bằng lệnh ngắn (`systemctl --user is-active ach-run`, `tail runtime/run/progress.log`), đừng để
+  một lệnh chờ dài sở hữu tiến trình.
+
 ## Nghiệm thu UI bằng video và MCP trình duyệt
 
 - **Video do host quay, không do agent.** Hidden-writer viết kịch bản Playwright (`kind: e2e`,

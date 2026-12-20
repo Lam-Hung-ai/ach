@@ -467,8 +467,11 @@ def waived_since_freeze(wid: str, key: str, value: str) -> bool:
 
 
 def waived(wid: str, key: str, value: str, plan_version=None) -> bool:
-    """WAIVER khớp key=value. plan_version khác None: chỉ waiver ghi ở đúng plan version đó (ac, layer,
-    regression hết hiệu lực khi replan vì nghĩa có thể đã đổi)."""
+    """WAIVER khớp key=value. plan_version khác None: chỉ waiver ghi ở đúng plan version đó (ac, regression hết hiệu
+    lực khi replan vì nghĩa có thể đã đổi). Waiver tầng (layer=) là sự thật về runner của quy trình, không phụ thuộc
+    nội dung plan: giữ qua replan."""
+    if key == "layer":
+        plan_version = None
     return any(e["event_type"] == "WAIVER" and str(e.get(key)) == value
                and (plan_version is None or e.get("plan_version") == plan_version) for e in read_events(wid))
 
@@ -1501,7 +1504,9 @@ def approval_fingerprint(wid: str, commit: str, state: dict) -> str:
             "decisions": norm(git_show(commit, f"work/{wid}/decisions.md", check=False)),
             "plan": norm(git_show(commit, f"work/{wid}/plan.yaml", check=False)),
             "registry": norm(git_show(commit, ".agent/checks/registry.yaml", check=False)),
-            "policy": policy_digest(), "harness": rev(HARNESS),
+            # Chỉ thứ quyết định kết quả kiểm (policy, lệnh check); revision code harness không vào đây: sửa harness
+            # giữa chừng không bắt replan (bài học lần chạy đầu: 4 lần freeze lại chỉ vì sửa harness).
+            "policy": policy_digest(),
             "commands": sha256((HARNESS / "commands" / "checks.yaml").read_bytes())}
     return "sha256:" + sha256(json.dumps(body, sort_keys=True, ensure_ascii=False))
 
@@ -1541,6 +1546,21 @@ def cmd_doctor(a):
     else:
         line("anthropic" in secrets, "có secret anthropic (API key do proxy chèn)",
          "sbx secret set anthropic   (không /login trong sandbox: token sẽ nằm trong VM nơi agent có sudo)")
+    if cfg().get("codex_auth") == "file":
+        # Critic --agent codex: hết credit giữa chừng đã làm dừng cả lần chạy đầu. Kiểm đăng nhập và gọi thử một lượt nhỏ.
+        ok_auth = CODEX_AUTH.is_file() and shutil.which("codex") is not None and run(
+            ["codex", "login", "status"], check=False).returncode == 0
+        line(ok_auth, f"codex_auth: file, đã đăng nhập Codex ({CODEX_AUTH})", "codex login trên host")
+        if ok_auth and getattr(a, "full", False):
+            try:
+                probe = run(["codex", "exec", "--skip-git-repo-check", "Trả lời đúng một chữ: ok"], check=False,
+                            timeout=180, input="")
+                out, code = (probe.stdout or "") + (probe.stderr or ""), probe.returncode
+            except subprocess.TimeoutExpired:
+                out, code = "timeout", 1
+            line(code == 0 and "out of credits" not in out.lower(),
+                 "Codex gọi được một lượt (còn credit)", "nạp credit Codex, hoặc chạy critic --agent claude kèm "
+                 "WAIVER obligation=CRITIC_INDEPENDENCE")
     fwd = sbx("settings", "get", "ssh.agentForwardingEnabled", check=False).stdout.strip()
     line(fwd.lower().endswith("false"), f"ssh.agentForwardingEnabled = {fwd or '?'}",
          "ach policy-sync --apply  rồi  sbx daemon restart")
@@ -3649,6 +3669,10 @@ def evidence_videos(ev: dict | None, own_only: bool = True) -> list[dict]:
     return out
 
 
+# Quá số vòng này mà critic vẫn còn high thì đưa người quyết thay vì lặp executor ↔ critic (bài học lần chạy đầu).
+MAX_CRITIC_ROUNDS = 2
+
+
 def compute_review(wid: str, state: dict, node: str, ev: dict, record: bool) -> dict:
     """Tính toàn bộ gate EVIDENCE_READY cho một evidence. record=False: không ghi event (deliver, merge gate dùng lại)."""
     a = argparse.Namespace(node=node)
@@ -3814,6 +3838,14 @@ def cmd_review(a):
     if hv and hv["verdict"] == "fail":
         fb = write_critic_feedback(wid, a.node, crit, hv, probes)
         info(f"\nPhản hồi critic cho executor (đã lọc): {fb}")
+        evs = read_events(wid)
+        since = max([i for i, e in enumerate(evs) if e["event_type"] == "NODE_STARTED" and e.get("node") == a.node],
+                    default=-1)
+        rounds = sum(1 for e in evs[since + 1:] if e["event_type"] == "CRITIC_RESULT" and e.get("node") == a.node
+                     and e.get("host_verdict") == "fail")
+        if rounds >= MAX_CRITIC_ROUNDS:
+            info(f"! Đã {rounds} vòng critic fail cho {a.node} (giới hạn {MAX_CRITIC_ROUNDS}): đừng lặp tiếp. Người vận "
+                 f"hành quyết: ach escalate {wid} --node {a.node} --reason '…' (chấp nhận rủi ro, replan, hay dừng).")
         if crit.get("escalate"):
             info(f"Critic đề nghị escalate (fail lặp lại cùng ID): ach escalate {wid} --node {a.node} --reason '…'")
     failed = [l for l, o in gates if not o]
@@ -4719,6 +4751,40 @@ def validate_merged(state: dict, f: dict) -> None:
     f["tree"] = tree_of(full)
 
 
+SMOKE_TESTS = [
+    {"id": "SMOKE-API", "kind": "api", "check": "harness:be-blackbox-hidden", "covers": [],
+     "path": "backend/tests/hidden/ach_smoke/api/test_smoke.py::test_health_register_and_mailbox"},
+    {"id": "SMOKE-E2E", "kind": "e2e", "check": "harness:fe-e2e-hidden", "covers": [],
+     "path": "frontend/e2e/hidden/ach_smoke/flow.spec.ts"},
+]
+
+
+def cmd_smoke(a):
+    """Chạy thử runner của harness end-to-end trên base hiện hành (không cần work item): một test API black-box và
+    một kịch bản e2e có video. Chạy sau mỗi lần sửa harness/template, trước một work item lớn (bài học lần chạy đầu:
+    lỗi harness lộ ra giữa work item R3 làm mất hàng giờ)."""
+    st = ensure_staging()
+    commit = git("rev-parse", a.ref or f"origin/{base_branch()}", cwd=st)
+    out = RUNTIME / "smoke" / dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    (out / "logs").mkdir(parents=True)
+    tests = [{**t, "_files": HARNESS / "sandbox" / "smoke" / "files"} for t in SMOKE_TESTS
+             if not a.only or t["kind"] == a.only]
+    state = {"work_item": f"smoke-{out.name}", "item_id": "SMOKE"}
+    info(f"ach smoke @ {commit[:10]} ({len(tests)} test) → {out}")
+    res, setups = run_hidden_box(state, "smoke", commit, out / "work", tests, a.keep, out / "logs", False)
+    bad_setup = {k: v["outcome"] for k, v in setups.items() if v["outcome"] != "pass"}
+    for r in res:
+        vids = r.get("videos") or []
+        info(f"  {'✓' if r['outcome'] == 'pass' else '✗'} {r['id']}: {r['outcome']}"
+             + (f"  ({len(vids)} video: {Path(vids[0]['file']).parent})" if vids else ""))
+    if bad_setup:
+        info(f"  setup lỗi: {bad_setup}  (log: {out / 'logs'})")
+    ok = not bad_setup and res and all(r["outcome"] == "pass" for r in res)
+    info("SMOKE PASS" if ok else f"SMOKE FAIL: xem {out / 'logs'}")
+    shutil.rmtree(out / "work", ignore_errors=True)
+    return 0 if ok else 1
+
+
 def cmd_status(a):
     if not a.wid:
         for p in sorted((RUNTIME / "work").glob("*/state.yaml")):
@@ -4770,6 +4836,10 @@ def main(argv=None) -> int:
         p.set_defaults(fn=fn)
         return p
 
+    p = sub("smoke", cmd_smoke, "chạy thử runner black-box API + e2e (video) của harness trên base, trước việc lớn")
+    p.add_argument("--ref", help="commit/nhánh trong staging (mặc định origin/<base>)")
+    p.add_argument("--only", choices=["api", "e2e"])
+    p.add_argument("--keep", action="store_true")
     p = sub("doctor", cmd_doctor, "kiểm tra máy, sbx, policy, template, repo")
     p.add_argument("--full", action="store_true", help="kiểm cả drift của skill (chạy rulesync --check)")
     p = sub("policy-sync", cmd_policy_sync, "áp ach-policy/network.yaml vào sbx")

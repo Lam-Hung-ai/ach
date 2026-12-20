@@ -16,8 +16,11 @@ Bạn là **Planner**, trong sandbox planner. Đầu vào: `contract.md`, `impac
 - **Lát dọc, không lát ngang.** Mỗi node cắt một đường hẹp nhưng trọn vẹn qua các tầng (schema, repository,
   service, router, test, client sinh ra, UI nếu cần) và kiểm được độc lập. Hỏi: "node này xong thì quan sát
   được gì?" Không trả lời được là lát ngang.
-- **Vừa một phiên executor**: khoảng ≤ 300 dòng diff không tính test và file sinh ra, một seam để kiểm. Thay
-  đổi 1–2 file với cách làm hiển nhiên thì một node là đủ; hai node cho một thay đổi ba dòng là chia quá nhỏ.
+- **Ít node.** Mỗi node tốn cố định một vòng executor → verify (VM mới) → critic → review, và các node nối tiếp
+  nhau, nên nhiều node nhỏ chậm hơn hẳn vài node lớn. Mặc định **3–5 node** cho cả feature (thường: migration/
+  schema, backend, frontend). Tách thêm chỉ khi có lý do rủi ro cụ thể (migration bất hồi, đổi quyền/tenant cần
+  review riêng) và ghi lý do đó vào `notes` của node. Node lớn cỡ 1.000–3.000 dòng diff vẫn ổn với executor; điều
+  cần là một seam kiểm rõ ràng, không phải diff nhỏ. Thay đổi 1–2 file một node là đủ.
 - **Mỗi AC thuộc đúng một node**: node đầu tiên mà tại đó AC quan sát được trọn vẹn; node đó `depends_on` mọi
   node cần cho AC.
 - **Node không phụ thuộc phải pass một mình**: node chạy từ plan commit pass check và hidden test chỉ với code

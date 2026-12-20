@@ -378,7 +378,7 @@ ok(a1 != a2 and not a1.startswith(a2) and not a2.startswith(a1), (a1, a2))
 
 # ---------------------------------------------------------------- argparse
 for argv in (["sandbox", "exec", "W", "--node", "T1", "--rebase"], ["kg-revoke", "U", "--reason", "r", "--by", "b"],
-             ["approve", "W", "T1", "--by", "x", "--watched-videos"],
+             ["approve", "W", "T1", "--by", "x", "--watched-videos"], ["smoke", "--only", "e2e", "--keep"],
              ["decide", "W", "ESC-0001", "A", "--scope", "project", "--weakens-control", "no", "--note", "n"],
              ["curate", "check", "W", "--candidate", "x", "--failure-signature", "E"]):
     try:
@@ -432,6 +432,9 @@ raises(lambda: ach.validate_merged(mst, {"node": "T1", "commit": extra}))
 
 # ---------------------------------------------------------------- waiver sau freeze, baseline theo node
 WW = "W-WAIVE"
+ach.emit(WW, "WAIVER", layer="K", reason="không có runner", plan_version=1)
+ach.emit(WW, "WAIVER", ac="AC-1", reason="r", plan_version=1)
+ok(ach.waived(WW, "layer", "K", 2) and not ach.waived(WW, "ac", "AC-1", 2), "waiver tầng giữ qua replan, ac thì không")
 ach.emit(WW, "WAIVER", obligation="REPRODUCTION", reason="r")
 ok(ach.waived_since_freeze(WW, "obligation", "REPRODUCTION"))
 ach.emit(WW, "PLAN_APPROVED", plan_commit="x")
