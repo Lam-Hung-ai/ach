@@ -64,6 +64,39 @@ sudo env UV_PYTHON_INSTALL_DIR=/opt/uv/python uv pip install --python /opt/ach-r
   "pytest>=9" "httpx>=0.29" "pytest-timeout>=2"
 sudo chmod -R a+rX /opt/ach-runner /opt/ach
 
+log "Chromium + Playwright: hidden e2e của verifier (quay video), MCP trình duyệt của executor/critic"
+# PLAYWRIGHT_VERSION khớp @playwright/test trong frontend/pnpm-lock.yaml (spec hidden viết theo API bản này).
+PLAYWRIGHT_VERSION="${PLAYWRIGHT_VERSION:-1.65.2}"
+PLAYWRIGHT_MCP_VERSION="${PLAYWRIGHT_MCP_VERSION:-0.0.88}"
+CHROME_DEVTOOLS_MCP_VERSION="${CHROME_DEVTOOLS_MCP_VERSION:-1.17.0}"
+export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+sudo mkdir -p /opt/ms-playwright /opt/ach-e2e
+echo '{"private": true}' | sudo tee /opt/ach-e2e/package.json >/dev/null
+sudo npm install --prefix /opt/ach-e2e --no-audit --no-fund "@playwright/test@${PLAYWRIGHT_VERSION}"
+wait_apt
+# Font có dấu tiếng Việt và emoji cho video; thư viện hệ thống của Chromium do --with-deps cài.
+$APT install -y -qq fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji
+if ! sudo env PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DEBIAN_FRONTEND=noninteractive \
+    /opt/ach-e2e/node_modules/.bin/playwright install --with-deps chromium; then
+  echo "playwright --with-deps không nhận bản Debian này: cài thư viện Chromium bằng tay" >&2
+  wait_apt
+  $APT install -y -qq libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libdbus-1-3 \
+    libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 \
+    libasound2t64 libatspi2.0-0t64 libx11-xcb1 libxshmfence1
+  sudo env PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright /opt/ach-e2e/node_modules/.bin/playwright install chromium
+fi
+sudo npm install --global --no-audit --no-fund \
+  "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" "chrome-devtools-mcp@${CHROME_DEVTOOLS_MCP_VERSION}"
+# Playwright MCP có thể dùng bản Playwright khác: cài thêm đúng revision Chromium của nó.
+sudo env PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright playwright-mcp install-browser chromium \
+  || echo "playwright-mcp install-browser lỗi (MCP sẽ thử bản Chromium sẵn có)" >&2
+chrome="$(find /opt/ms-playwright -type f -name chrome -path '*/chromium-*' -perm -u+x | sort -V | tail -1)"
+test -n "$chrome"
+sudo ln -sfn "$chrome" /opt/ach/chromium
+sudo chmod -R a+rX /opt/ms-playwright /opt/ach-e2e /opt/ach
+chrome-devtools-mcp --help 2>&1 | grep -q -- 'usageStatistics' \
+  || echo "CẢNH BÁO: chrome-devtools-mcp không có --usage-statistics (kiểm BROWSER_MCP trong bin/ach)" >&2
+
 log "dbmate ${DBMATE_VERSION}"
 arch="$(dpkg --print-architecture)"
 sudo curl -fsSL -o /usr/local/bin/dbmate \
@@ -77,6 +110,7 @@ export UV_PYTHON_INSTALL_DIR=/opt/uv/python
 export UV_LINK_MODE=copy
 export NEXT_TELEMETRY_DISABLED=1
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 EOF
 
 log "Phiên bản"
@@ -88,3 +122,7 @@ echo "pnpm:   $(pnpm -v)"
 echo "pg:     $(/usr/lib/postgresql/18/bin/initdb --version)"
 echo "dbmate: $(dbmate --version)"
 echo "claude: $(command -v claude >/dev/null && claude --version || echo 'không có')"
+echo "e2e:    $(/opt/ach-e2e/node_modules/.bin/playwright --version)"
+echo "chrome: $(/opt/ach/chromium --version 2>/dev/null || echo 'không chạy được')"
+echo "pw-mcp: $(playwright-mcp --version 2>/dev/null || echo 'không có')"
+echo "cdt-mcp: $(chrome-devtools-mcp --version 2>/dev/null || echo 'không có')"

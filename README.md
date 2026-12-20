@@ -100,7 +100,7 @@ Tên sandbox dạng `ach-<yymmdd>-<id>-<hash4>-<vai>…`: dùng đúng tên CLI 
 | 12 | (tùy chọn) `ach probe <WID> T1` | | probe in-process của critic (chỉ file dưới thư mục hidden) trên candidate và base, cùng luật chữ ký; gắn với phiên critic; log host nằm ngoài mount |
 | 13 | `ach review <WID> T1` | | EVIDENCE_READY: evidence khớp tree, approval fingerprint, baseline đúng digest node; mọi AC Met (hidden, hoặc `WAIVER ac=` từ R1); AC `Kiểm: api` có hidden black-box pass từ R1; tầng bắt buộc thiếu cần `WAIVER layer=<X>`; node cha đạt; handoff không `blocked`/`replan_needed`; critic theo plan version hiện tại, verdict **do host tính**; ghi `review/<node>.yaml` |
 | 14 | (tùy chọn) `ach sandbox summary <WID> --node T1` | `evidence-summary` | |
-| 15 | R3/R4 (hoặc obligation human như migration): `ach approve <WID> T1 --by "<tên>" [--note …]` (R4: hai người khác nhau) | | APPROVED gắn với tree và evidence sẽ giao |
+| 15 | R3/R4, obligation human (migration) hoặc evidence có video nghiệm thu: xem video rồi `ach approve <WID> T1 --by "<tên>" --watched-videos [--note …]` (R4: hai người khác nhau) | | APPROVED gắn với tree, evidence và sha256 của video đã xem |
 | 16 | `ach deliver <WID> T1` | | tính lại **toàn bộ** gate lúc giao (đổi policy, vault, critic, probe, cha thì thu hồi); node cha đã MERGED (giao cha, merge, ghi MERGED trước); base trôi: merge commit với base mới, verify lại (`mode: merge`, cùng luật trace), duyệt lại trên tree hợp nhất; đẩy **một commit do host tạo** từ đúng tree đã verify lên `ach/<WID>/<node>` |
 | 17 | merge MR; `ach event <WID> MERGED node=T1 commit=<sha>`; `ach promote-hidden <WID>` | | MERGED: node đã giao, commit nằm trên nhánh chính và **tree của nó bằng đúng tree đã giao** (fast-forward, merge commit, squash đều được nếu base chưa đi tiếp; base đi tiếp thì `ach deliver` lại rồi merge bản mới); promote lấy bản hidden đã khóa của node đã merge, gắn `merged_commit` |
 | 18 | `ach mine <WID>` → `ach sandbox retro <WID>` | `retro` | bundle đã lọc hidden; diff fail→pass, recurrence theo chữ ký, incident, quyết định đáng thành BR |
@@ -161,6 +161,24 @@ PLAN_REVIEW), không ở repo dự án.
 Executor khai trong `/ach/handoff/attestations.yaml`: `test_changes` (mọi test có sẵn đã sửa hay xóa, kèm `ref`
 AC/INV/DEC) và `obligations` (obligation `attested` của loại việc, kèm `evidence` không rỗng). Host kiểm định dạng và
 chép cho critic như dữ liệu không tin cậy.
+
+## Nghiệm thu UI bằng video và MCP trình duyệt
+
+- **Video do host quay, không do agent.** Hidden-writer viết kịch bản Playwright (`kind: e2e`,
+  `harness:fe-e2e-hidden`, file dưới `frontend/e2e/hidden/`, helper `ach-e2e`). Verifier dựng app thật trong
+  sandbox verify: backend bằng launcher của harness (PostgreSQL tạm, mailer giả, model chat giả trả lời
+  `Trợ lý ACH (giả lập) trả lời: <tin nhắn>`) và frontend `next build`, cả hai dưới user `achapp`. Playwright chạy dưới
+  `achrunner`, chỉ tới được cổng 3000/8765, và quay video từng actor. Host lấy video về
+  `runtime/evidence/<EVID>/videos/` kèm sha256.
+- Node đổi `frontend/src/**` từ R1 (`ach-policy/hard-rules.yaml: acceptance_video`): `ach review` đòi một hidden e2e
+  của node PASS kèm video, hoặc `WAIVER obligation=ACCEPTANCE_VIDEO`. `ach review` in đường dẫn video; `ach deliver`
+  đòi một APPROVED có `--watched-videos` trên đúng evidence đó (cả ở R1/R2).
+- **Executor và critic** có Playwright MCP và Chrome DevTools MCP (cài trong template, chạy offline) cùng
+  `ach-devstack start [repo]` để chạy app thật trong VM và tự đi lại luồng. Critic dùng template, budget executor và
+  mạng tải dependency (`network.yaml: role_allow.critic`); critic chạy code candidate trong VM của nó.
+- Template `ach-dev:v2` có Chromium (Playwright 1.65.2 khớp lockfile frontend), `/opt/ach-e2e`, `@playwright/mcp`,
+  `chrome-devtools-mcp`. Nâng `@playwright/test` trong frontend thì đổi `PLAYWRIGHT_VERSION` trong
+  `sandbox/template-setup.sh` và dựng lại template.
 
 ## Task type và risk class
 

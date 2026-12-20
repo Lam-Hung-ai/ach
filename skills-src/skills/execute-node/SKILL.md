@@ -116,8 +116,24 @@ DATABASE_URL=postgresql+psycopg://ci:ci@localhost:5432/ci JWT_SECRET=ci-only-pla
   pnpm --dir frontend generate:api && git diff --stat -- frontend/src/generated
 ```
 
-Không thêm test E2E (`frontend/e2e/` được bảo vệ, sandbox không có trình duyệt); AC cần trình duyệt ghi vào "Test
-viết nhưng không chạy được" và "Rủi ro còn lại".
+## Tự kiểm UI bằng trình duyệt (node đổi frontend)
+
+Sandbox có hai MCP trình duyệt chạy offline: **Playwright MCP** (`playwright`: mở trang, click, điền form, snapshot
+accessibility, chụp màn hình) và **Chrome DevTools MCP** (`chrome-devtools`: console, network request, performance).
+Chạy app thật rồi đi lại luồng của AC trước khi commit:
+
+```bash
+ach-devstack start          # backend 127.0.0.1:8765 (DB tạm, model chat giả), frontend next dev 127.0.0.1:3000
+ach-devstack logs           # log backend/frontend khi trang lỗi;  ach-devstack stop  khi xong
+```
+
+- Đăng ký tài khoản qua UI hoặc API; thư xác thực đọc ở `GET http://127.0.0.1:8765/__ach/mailbox`. Model chat giả
+  trả lời `Trợ lý ACH (giả lập) trả lời: <tin nhắn của bạn>`. Cần hai người dùng thì mở hai context/tab riêng.
+- Soi console error, request 4xx/5xx, trạng thái loading/lỗi/rỗng, quyền của người dùng khác.
+- Ảnh chụp và ghi chú là để bạn tự kiểm, không phải bằng chứng: ghi kết quả vào report ("Check đã chạy"), không
+  commit ảnh. Nghiệm thu UI là **video do verifier của host quay** từ hidden e2e mà bạn không thấy.
+- Không thêm test E2E vào repo (`frontend/e2e/` được bảo vệ). AC chỉ kiểm được trên trình duyệt mà bạn không tự đi
+  lại được thì ghi vào "Test viết nhưng không chạy được" và "Rủi ro còn lại".
 
 ## Commit
 

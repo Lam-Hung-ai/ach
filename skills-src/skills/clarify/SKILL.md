@@ -52,8 +52,10 @@ hỏi), `references/corners.md` (danh sách corner).
    Xác nhận với người các **seam** sẽ dùng để kiểm (thường là API) trước khi viết AC.
 8. **Viết `contract.md`** đúng `references/contract-format.md`. Mỗi AC:
    - quan sát được từ bên ngoài, ở seam cao nhất; ưu tiên `Kiểm: api` (hidden test black-box gọi HTTP vào app
-     thật; từ R1 AC `api` chỉ Met khi test black-box pass) hoặc `unit`. `e2e`, `command`, `migration`, `manual`
-     hiện không có runner cho hidden test: dùng khi không hạ được xuống `api`/`unit`, và nói vì sao ngay trong AC;
+     thật; từ R1 AC `api` chỉ Met khi test black-box pass) hoặc `unit`. Tính năng có giao diện: thêm AC
+     `Kiểm: e2e` cho luồng chính người dùng thấy (Playwright trên app thật, verifier quay video nghiệm thu), nêu
+     nhãn/vai trò phần tử và điều thấy được; node đổi `frontend/src/**` từ R1 cần ít nhất một AC như vậy.
+     `command`, `migration`, `manual` không có runner: dùng khi không hạ được, và nói vì sao ngay trong AC;
    - có ít nhất một tag nguồn và dòng `Kiểm:`;
    - có cả trường hợp đúng và ít nhất một trường hợp lỗi hoặc biên cho mỗi hành vi mới; AC chặn (403, 404)
      nêu cả đối chứng dương;

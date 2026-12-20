@@ -24,6 +24,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -1687,6 +1688,52 @@ def clone_sandbox(name: str, branch: str, start: str, mounts: list[str], role: s
         git("checkout", "--quiet", "--detach", cwd=st)
 
 
+BROWSER_MCP = {
+    # Cài sẵn trong template (ach template-build), chạy offline trong VM; trình duyệt chỉ cần vào app localhost.
+    "playwright": {"env": {"PLAYWRIGHT_BROWSERS_PATH": "/opt/ms-playwright"},
+                   "cmd": ["playwright-mcp", "--headless", "--isolated", "--browser", "chromium",
+                           "--output-dir", "/tmp/playwright-mcp"]},
+    "chrome-devtools": {"env": {},
+                        "cmd": ["chrome-devtools-mcp", "--headless", "--isolated", "--executablePath",
+                                "/opt/ach/chromium", "--no-usage-statistics", "--no-performance-crux"]},
+}
+
+
+def setup_browser_tools(name: str, agent: str) -> None:
+    """Executor và critic: Playwright MCP + Chrome DevTools MCP, kèm ach-devstack để chạy app thật trong VM.
+    Thứ agent tự xem qua trình duyệt chỉ là tự kiểm; video nghiệm thu do verifier của host quay."""
+    have = sbx_sh(name, "command -v playwright-mcp && command -v chrome-devtools-mcp && test -x /opt/ach/chromium")
+    if have.returncode != 0:
+        warn(f"template {cfg()['template']} chưa có Playwright/Chrome DevTools MCP: chạy ach template-build rồi tạo lại "
+             "sandbox; tạm thời agent không có MCP trình duyệt")
+        return
+    for src, dst, mode in (("blackbox_app.py", "/opt/ach/blackbox_app.py", "644"),
+                           ("devstack.sh", "/opt/ach/devstack", "755")):
+        sbx("cp", str(HARNESS / "sandbox" / src), f"{name}:/tmp/ach-{src}")
+        sbx_sh(name, f"sudo install -D -m {mode} /tmp/ach-{src} {dst} && rm -f /tmp/ach-{src}", check=True)
+    sbx_sh(name, "sudo ln -sfn /opt/ach/devstack /usr/local/bin/ach-devstack", check=True)
+    for srv, spec in BROWSER_MCP.items():
+        envs = [x for k, v in spec["env"].items() for x in ("--env", f"{k}={v}")]
+        if agent == "claude":
+            # Tên đứng trước --env: --env nhận nhiều giá trị, đặt sau sẽ nuốt mất tên server.
+            cmd = ["claude", "mcp", "add", "--scope", "user", srv, *envs, "--", *spec["cmd"]]
+        elif agent == "codex":
+            cmd = ["codex", "mcp", "add", srv, *envs, "--", *spec["cmd"]]
+        else:
+            return
+        r = sbx_sh(name, f"{agent} mcp remove {'--scope user ' if agent == 'claude' else ''}{srv} >/dev/null 2>&1; "
+                         + shlex.join(cmd))
+        if r.returncode != 0:
+            warn(f"không thêm được MCP {srv} cho {agent}: {(r.stderr or r.stdout or '').strip()[-300:]}")
+    if agent == "claude":
+        r = sbx_sh(name, "claude mcp list 2>&1", timeout=180)
+        bad = [srv for srv in BROWSER_MCP if not re.search(rf"(?m)^{re.escape(srv)}:.*(✓|Connected)", r.stdout or "")]
+        if bad:
+            warn(f"MCP chưa kết nối được trong {name}: {bad}\n{(r.stdout or '')[-600:]}")
+        else:
+            info(f"MCP trình duyệt sẵn sàng: {', '.join(BROWSER_MCP)}; app thật: ach-devstack start")
+
+
 def sandbox_plan(wid, state, a):
     name = sb_name(state, "plan")
     tpl = cfg()["template"]
@@ -2223,6 +2270,7 @@ def sandbox_exec(wid, state, a):
                        "ACH_START_COMMIT": start, "NEXT_TELEMETRY_DISABLED": "1",
                        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
                   agent=a.agent, replace=fresh)
+    setup_browser_tools(name, a.agent)
     nd.update(status="executing", sandbox=name, branch=branch, start_commit=start, vault_digest=vdig,
               executor_agent=a.agent, hidden_locked=bool(locked) or nd.get("hidden_locked", False))
     state["status"] = "EXECUTING"
@@ -2664,7 +2712,7 @@ def regression_tests(areas: set[str], commit: str) -> list[dict]:
         for t in load_manifest(d).get("tests") or []:
             c = cmds.get(str(t.get("check", "")).removeprefix("harness:"))
             mc = t.get("merged_commit")
-            if c and c["area"] in areas and mc and is_ancestor(mc, commit):
+            if c and set(c.get("areas") or [c["area"]]) & areas and mc and is_ancestor(mc, commit):
                 out.append({**t, "id": f"REG:{d.name}:{t['id']}", "covers": [], "regression": True,
                             "_files": d / "files"})
     return out
@@ -2720,10 +2768,20 @@ def vm_put_as(box: "VerifyBox", user: str, dest: str, data: bytes, logdir: Path,
     return box.step(f"{label}-decode", "/", f"{who} sh -c 'base64 -d {tmp} > {dest} && rm -f {tmp}'", logdir)
 
 
-def blackbox_start(box: "VerifyBox", tree: Path, area: str, files: Path, logdir: Path) -> dict:
-    """Chuẩn bị sandbox black-box. Thứ tự quan trọng: test ẩn được cài cho achrunner TRƯỚC khi code candidate chạy."""
+def bb_services(area: str) -> list[dict]:
+    """Service của một môi trường black-box: `services:` (nhiều service, vd backend + frontend) hoặc một service phẳng."""
     bb = commands()["blackbox"][area]
-    port = bb["port"]
+    if bb.get("services"):
+        return list(bb["services"])
+    return [{"name": area, **{k: v for k, v in bb.items() if k != "e2e"}}]
+
+
+def blackbox_start(box: "VerifyBox", tree: Path, area: str, files: Path, logdir: Path) -> dict:
+    """Chuẩn bị sandbox black-box. Thứ tự quan trọng: test ẩn được cài cho achrunner TRƯỚC khi code candidate chạy.
+    Mỗi service: setup (achapp) → cô lập runner (chỉ tới cổng của các service) → start → health."""
+    bb = commands()["blackbox"][area]
+    services = bb_services(area)
+    ports = [int(s["port"]) for s in services]
     steps = {}
     r = box.step("bb-users", "/", "id achapp && id achrunner "
                  "&& ! sudo -l -U achapp 2>/dev/null | grep -qE '\\(ALL|NOPASSWD' "
@@ -2738,12 +2796,26 @@ def blackbox_start(box: "VerifyBox", tree: Path, area: str, files: Path, logdir:
     r = vm_put_as(box, "achrunner", "/home/achrunner/hidden.tgz", _tar_gz(files), logdir, "bb-hidden")
     if r["outcome"] == "pass":
         r = box.step("bb-hidden-unpack", "/", "sudo -u achrunner tar -xzf /home/achrunner/hidden.tgz "
-                     "-C /home/achrunner/hidden && sudo -u achrunner rm -f /home/achrunner/hidden.tgz", logdir)
+                     "-C /home/achrunner/hidden && sudo -u achrunner rm -f /home/achrunner/hidden.tgz"
+                     + (" && sudo -u achrunner ln -sfn /opt/ach-e2e/node_modules /home/achrunner/hidden/node_modules"
+                        if bb.get("e2e") else ""), logdir)
     steps["hidden"] = r
     if r["outcome"] != "pass":
         return steps
     r = vm_put_as(box, "root", "/opt/ach/blackbox_app.py",
                   (HARNESS / "sandbox" / "blackbox_app.py").read_bytes(), logdir, "bb-launcher")
+    if r["outcome"] == "pass" and bb.get("e2e"):
+        # Cấu hình Playwright và helper `ach-e2e` do harness sở hữu (không lấy từ repo candidate).
+        r = box.step("bb-e2e-dir", "/", "test -x /opt/ach-e2e/node_modules/.bin/playwright "
+                     "&& sudo mkdir -p /opt/ach-e2e/node_modules/ach-e2e", logdir)
+        for src, dst in (("ach.config.mjs", "/opt/ach-e2e/ach.config.mjs"),
+                         ("ach-e2e.mjs", "/opt/ach-e2e/node_modules/ach-e2e/index.mjs"),
+                         ("package.json", "/opt/ach-e2e/node_modules/ach-e2e/package.json")):
+            if r["outcome"] == "pass":
+                r = vm_put_as(box, "root", dst, (HARNESS / "sandbox" / "e2e" / src).read_bytes(), logdir,
+                              "bb-e2e-" + src.split(".")[0])
+        if r["outcome"] == "pass":
+            r = box.step("bb-e2e-perm", "/", "sudo chmod -R a+rX /opt/ach-e2e", logdir)
     if r["outcome"] == "pass":
         r = box.step("bb-app-copy", "/", f"sudo chmod 644 /opt/ach/blackbox_app.py && sudo rm -rf /home/achapp/app "
                      f"&& sudo cp -a {shlex.quote(str(tree))} /home/achapp/app && sudo chown -R achapp:achapp /home/achapp/app",
@@ -2751,38 +2823,84 @@ def blackbox_start(box: "VerifyBox", tree: Path, area: str, files: Path, logdir:
     steps["copy"] = r
     if r["outcome"] != "pass":
         return steps
-    as_app = "sudo -u achapp -H bash -c " 
-    steps["setup"] = box.step(f"bb-setup-{area}", "/", as_app + shlex.quote(
-        f"{PERSIST}; cd ~/app/{bb['cwd']} && {bb['setup']}"), logdir)
-    if steps["setup"]["outcome"] != "pass":
-        return steps
-    # achrunner chỉ được nói chuyện với app qua cổng HTTP: chặn DB tạm (trust trên loopback) và mọi egress khác.
+    as_app = "sudo -u achapp -H bash -c "
+    for s in services:
+        steps[f"setup-{s['name']}"] = box.step(f"bb-setup-{s['name']}", "/", as_app + shlex.quote(
+            f"{PERSIST}; cd ~/app/{s['cwd']} && {s['setup']}"), logdir)
+        if steps[f"setup-{s['name']}"]["outcome"] != "pass":
+            return steps
+    # achrunner chỉ được nói chuyện với app qua cổng HTTP của các service: chặn DB tạm (trust trên loopback) và mọi
+    # egress khác, cả IPv6.
+    accept = " && ".join(f"sudo iptables -I OUTPUT 1 -m owner --uid-owner $(id -u achrunner) -d 127.0.0.1 -p tcp "
+                         f"--dport {pt} -j ACCEPT" for pt in ports)
     steps["isolate"] = box.step(
         "bb-isolate", "/",
-        "sudo iptables -I OUTPUT 1 -m owner --uid-owner $(id -u achrunner) -j REJECT && "
-        f"sudo iptables -I OUTPUT 1 -m owner --uid-owner $(id -u achrunner) -d 127.0.0.1 -p tcp --dport {port} "
-        "-j ACCEPT && sudo iptables -S OUTPUT | grep -q -- '--uid-owner'", logdir)
+        "sudo iptables -I OUTPUT 1 -m owner --uid-owner $(id -u achrunner) -j REJECT && " + accept + " && "
+        "{ ! command -v ip6tables >/dev/null || sudo ip6tables -I OUTPUT 1 -m owner --uid-owner $(id -u achrunner) "
+        "-j REJECT; } && sudo iptables -S OUTPUT | grep -q -- '--uid-owner'", logdir)
     if steps["isolate"]["outcome"] != "pass":
         return steps          # không cô lập được runner thì không chạy test black-box (fail closed)
-    start = bb["start"].format(port=port)
-    steps["start"] = box.step("bb-start", "/", as_app + shlex.quote(
-        f"{PERSIST}; cd ~/app/{bb['cwd']} && (setsid nohup {start} > ~/app.log 2>&1 < /dev/null & echo $! > "
-        "/tmp/ach-app.pid) && sleep 1 && kill -0 $(cat /tmp/ach-app.pid)"), logdir)
-    if steps["start"]["outcome"] != "pass":
-        box.step("bb-applog", "/", "sudo tail -n 200 /home/achapp/app.log", logdir)
-        return steps
-    health = bb["health"].format(port=port)
-    deadline = int(bb.get("health_timeout_s", 120))
-    steps["health"] = box.step("bb-health", "/", "sudo -u achrunner bash -c " + shlex.quote(
-        f"end=$((SECONDS+{deadline})); while [ $SECONDS -lt $end ]; do kill -0 $(cat /tmp/ach-app.pid) 2>/dev/null "
-        "|| { echo 'app đã thoát'; exit 1; }; "
-        f"curl -fsS --max-time 2 {health} >/dev/null && exit 0; sleep 1; done; exit 1") + " && "
-        "! sudo -u achrunner bash -c " + shlex.quote(
-        "pg=$(ss -ltnH | awk '{print $4}' | grep -v ':" + str(port) + "$' | grep '127.0.0.1' | head -1); "
+    for s in services:
+        n, pt = s["name"], int(s["port"])
+        pid = f"/tmp/ach-{n}.pid"
+        start = s["start"].format(port=pt)
+        steps[f"start-{n}"] = box.step(f"bb-start-{n}", "/", as_app + shlex.quote(
+            f"{PERSIST}; cd ~/app/{s['cwd']} && (setsid nohup {start} > ~/{n}.log 2>&1 < /dev/null & echo $! > "
+            f"{pid}) && sleep 1 && kill -0 $(cat {pid})"), logdir)
+        if steps[f"start-{n}"]["outcome"] != "pass":
+            box.step(f"bb-applog-{n}", "/", f"sudo tail -n 200 /home/achapp/{n}.log", logdir)
+            return steps
+        health = s["health"].format(port=pt)
+        deadline = int(s.get("health_timeout_s", 120))
+        steps[f"health-{n}"] = box.step(f"bb-health-{n}", "/", "sudo -u achrunner bash -c " + shlex.quote(
+            # achrunner không gửi signal được cho tiến trình của achapp (kill -0 luôn EPERM): kiểm qua /proc.
+            f"end=$((SECONDS+{deadline})); while [ $SECONDS -lt $end ]; do [ -e /proc/$(cat {pid}) ] "
+            "|| { echo 'app đã thoát'; exit 1; }; "
+            f"curl -fsS --max-time 5 -o /dev/null {health} && exit 0; sleep 1; done; exit 1"), logdir)
+        if steps[f"health-{n}"]["outcome"] != "pass":
+            box.step(f"bb-applog-{n}", "/", f"sudo tail -n 200 /home/achapp/{n}.log", logdir)
+            return steps
+    other = "|".join(f":{pt}$" for pt in ports)
+    steps["probe-db"] = box.step("bb-probe-db", "/", "! sudo -u achrunner bash -c " + shlex.quote(
+        "pg=$(ss -ltnH | awk '{print $4}' | grep -Ev '" + other + "' | grep '127.0.0.1' | head -1); "
         "[ -n \"$pg\" ] && timeout 3 bash -c \"exec 3<>/dev/tcp/${pg%:*}/${pg##*:}\" 2>/dev/null"), logdir)
-    if steps["health"]["outcome"] != "pass":
-        box.step("bb-applog", "/", "sudo tail -n 200 /home/achapp/app.log", logdir)
     return steps
+
+
+def bb_ready(area: str, st: dict) -> bool:
+    return all(v["outcome"] == "pass" for v in st.values()) and all(
+        f"health-{s['name']}" in st for s in bb_services(area)) and "probe-db" in st
+
+
+VIDEO_MAX_BYTES = 300_000_000
+
+
+def fetch_videos(box: "VerifyBox", remote_dir: str, dest: Path) -> list[dict]:
+    """Video Playwright do runner (achrunner) ghi: host đọc qua sudo, lưu vào evidence kèm sha256. Là dữ liệu."""
+    import base64
+    lst = sbx_sh(box.name, f"sudo -u achrunner find {shlex.quote(remote_dir)} -type f -name '*.webm' -size -300M "
+                           "-printf '%P\\n' 2>/dev/null | sort", timeout=120)
+    out = []
+    dest.mkdir(parents=True, exist_ok=True)
+    for rel in [x for x in (lst.stdout or "").splitlines() if x and ".." not in x.split("/")][:40]:
+        got = sbx_sh(box.name, f"sudo -u achrunner base64 -w0 {shlex.quote(remote_dir + '/' + rel)}", timeout=600)
+        if got.returncode != 0 or not got.stdout:
+            warn(f"không lấy được video {rel}")
+            continue
+        try:
+            data = base64.b64decode(got.stdout.strip(), validate=True)
+        except ValueError:
+            warn(f"video {rel} không giải mã được")
+            continue
+        if len(data) > VIDEO_MAX_BYTES:
+            continue
+        # <test (ASCII, ngắn)>__<NN-actor>.webm: đủ để nhận ra test và người dùng trong kịch bản.
+        d, base = (rel.rsplit("/", 1) + [""])[:2] if "/" in rel else ("", rel)
+        d = unicodedata.normalize("NFKD", d).encode("ascii", "ignore").decode()
+        name = re.sub(r"[^A-Za-z0-9_.-]+", "-", (d.removeprefix("e2e-hidden-")[:48] + "__" if d else "") + base)
+        host_write(dest / name, data)
+        out.append({"file": str(dest / name), "source": rel, "bytes": len(data), "sha256": sha256(data)})
+    return out
 
 
 def run_hidden_box(state: dict, label: str, commit: str, work: Path, hidden: list[dict], keep: bool,
@@ -2798,7 +2916,7 @@ def run_hidden_box(state: dict, label: str, commit: str, work: Path, hidden: lis
     def row(t):
         return {"id": t["id"], "covers": t.get("covers", []), "expect_on_base": t.get("expect_on_base"),
                 "inherited": t.get("inherited", False), "regression": t.get("regression", False),
-                "blackbox": t in bb}
+                "blackbox": t in bb, "kind": t.get("kind")}
 
     for area in sorted({cmds["commands"][t["check"].removeprefix("harness:")]["blackbox"] for t in bb}):
         group = [t for t in bb if cmds["commands"][t["check"].removeprefix("harness:")]["blackbox"] == area]
@@ -2806,12 +2924,12 @@ def run_hidden_box(state: dict, label: str, commit: str, work: Path, hidden: lis
         files = work / f"bb-files-{area}"
         shutil.rmtree(files, ignore_errors=True)
         overlay_files([t["_files"] for t in group], files)
-        box = VerifyBox(state, f"{label}-bb", tree, keep, results=work / f"results-bb-{area}")
+        box = VerifyBox(state, f"{label}-{area[:2]}", tree, keep, results=work / f"results-bb-{area}")
         try:
             st = blackbox_start(box, tree, area, files, logdir)
             setups.update({f"blackbox-{area}-{k}": v for k, v in st.items()})
-            ready = all(v["outcome"] == "pass" for v in st.values()) and "health" in st
-            port = cmds["blackbox"][area]["port"]
+            ready = bb_ready(area, st)
+            port = bb_services(area)[0]["port"]
             for t in group:
                 c = cmds["commands"][t["check"].removeprefix("harness:")]
                 if not ready:
@@ -2819,11 +2937,14 @@ def run_hidden_box(state: dict, label: str, commit: str, work: Path, hidden: lis
                     continue
                 step = "hidden-" + re.sub(r"[^A-Za-z0-9_.-]+", "_", t["id"])
                 remote = f"/home/achrunner/results/{step}.xml"
-                cmd = c["cmd"].format(targets=hidden_target(t, c), junit=remote, port=port)
+                artifacts = f"/home/achrunner/results/{step}-out"
+                cmd = c["cmd"].format(targets=hidden_target(t, c), junit=remote, port=port, artifacts=artifacts)
                 r = box.step(step, "/", "sudo -u achrunner -H bash -c " + shlex.quote(
                     f"cd ~/hidden/{c['cwd']} && {cmd}"), logdir, junit=True, junit_remote=remote)
                 r["outcome"] = hidden_outcome(t, c, r, on_base)
                 r.pop("_cases", None)
+                if c.get("video"):
+                    r["videos"] = fetch_videos(box, artifacts, logdir.parent / "videos" / step)
                 results.append({**row(t), **r})
         finally:
             box.close()
@@ -3044,8 +3165,12 @@ def cmd_verify(a):
 
 HIDDEN_CHECKS = {"harness:be-blackbox-hidden": "backend/tests/hidden/",
                  "harness:be-pytest-hidden": "backend/tests/hidden/",
-                 "harness:fe-vitest-hidden": "frontend/src/__hidden__/"}
-PROBE_CHECKS = {k: v for k, v in HIDDEN_CHECKS.items() if k != "harness:be-blackbox-hidden"}
+                 "harness:fe-vitest-hidden": "frontend/src/__hidden__/",
+                 "harness:fe-e2e-hidden": "frontend/e2e/hidden/"}
+BLACKBOX_CHECKS = {"harness:be-blackbox-hidden": "api", "harness:fe-e2e-hidden": "e2e"}
+PROBE_CHECKS = {k: v for k, v in HIDDEN_CHECKS.items() if k not in BLACKBOX_CHECKS}
+E2E_IMPORT_RE = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["']([^"']+)["']""", re.M)
+E2E_ALLOWED_IMPORTS = ("@playwright/test", "ach-e2e")
 APP_IMPORT_RE = re.compile(r"^\s*(from|import)\s+(app|tests\.(fixtures|support|conftest))\b", re.M)
 
 
@@ -3073,13 +3198,33 @@ def validate_manifest(state: dict, m: dict, files_root: Path | None = None) -> l
         path = str(t.get("path") or "")
         if not path.startswith(HIDDEN_CHECKS[chk]) or ".." in path.split("::")[0].split("/"):
             errs.append(f"{tid}: path phải nằm dưới {HIDDEN_CHECKS[chk]}")
-        if chk.endswith("vitest-hidden") and "::" in path:
-            errs.append(f"{tid}: vitest không dùng '::' (mỗi file một mục)")
+        if chk.endswith(("vitest-hidden", "e2e-hidden")) and "::" in path:
+            errs.append(f"{tid}: vitest/e2e không dùng '::' (mỗi file một mục)")
         kind = t.get("kind")
-        if kind == "api" and chk != "harness:be-blackbox-hidden":
-            errs.append(f"{tid}: kind api phải dùng harness:be-blackbox-hidden (gọi HTTP qua ACH_BASE_URL)")
-        if chk == "harness:be-blackbox-hidden" and kind != "api":
-            errs.append(f"{tid}: be-blackbox-hidden chỉ cho kind api")
+        for bchk, bkind in BLACKBOX_CHECKS.items():
+            if kind == bkind and chk != bchk:
+                errs.append(f"{tid}: kind {bkind} phải dùng {bchk}")
+            if chk == bchk and kind != bkind:
+                errs.append(f"{tid}: {bchk.removeprefix('harness:')} chỉ cho kind {bkind}")
+        if chk == "harness:fe-e2e-hidden" and files_root is not None:
+            tfile = files_root / path
+            if not re.search(r"\.spec\.(ts|mjs|js)$", path):
+                errs.append(f"{tid}: test e2e phải là file *.spec.ts")
+            if not tfile.is_file():
+                errs.append(f"{tid}: không có file {path} trong files/")
+            e2e_root = files_root / HIDDEN_CHECKS[chk]
+            for f in sorted(e2e_root.rglob("*")) if e2e_root.exists() else []:
+                if not f.is_file() or f.suffix not in (".ts", ".mjs", ".js", ".tsx"):
+                    continue
+                for spec in E2E_IMPORT_RE.findall(f.read_text(errors="replace")):
+                    if spec in E2E_ALLOWED_IMPORTS or spec.startswith("node:"):
+                        continue
+                    if spec.startswith("."):
+                        target = (f.parent / spec).resolve()
+                        if e2e_root.resolve() in target.parents:
+                            continue
+                    errs.append(f"{tid}: {f.relative_to(files_root)} import '{spec}': test e2e chỉ dùng "
+                                f"{list(E2E_ALLOWED_IMPORTS)}, node:* và helper trong {HIDDEN_CHECKS[chk]}")
         if chk == "harness:be-blackbox-hidden" and files_root is not None:
             tfile = files_root / path.split("::")[0]
             # Quét file test và mọi conftest.py trên đường tới nó (pytest nạp chúng); module khác không importable
@@ -3290,7 +3435,11 @@ def sandbox_critic(wid, state, a):
     if prior_snap:
         mounts.append(f"{prior_snap}:/ach/prior:ro")
     name = sb_name(state, "critic", node)
-    sbx_create(name, sess, mounts, replace=True, agent=a.agent)
+    # Template + mạng tải dependency: critic tự chạy candidate (ach-devstack) và đi lại luồng bằng MCP trình duyệt.
+    sbx_create(name, sess, mounts, replace=True, agent=a.agent, template=cfg()["template"], budget_kind="executor",
+               env={"NEXT_TELEMETRY_DISABLED": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"})
+    apply_role_network(name, "critic")
+    setup_browser_tools(name, a.agent)
     nd.update(critic_session=str(sess), critic_prior=str(prior_snap) if prior_snap else None,
               critic_reviewed_commit=nd["candidate_commit"], critic_agent=a.agent,
               critic_session_id=f"{sess.name}@{now()}@{ev['evidence_id']}", probe_results=None,
@@ -3419,6 +3568,25 @@ def write_critic_feedback(wid: str, node: str, crit: dict, hv: dict, probes: dic
     return path
 
 
+def video_required(state: dict, node: str) -> list[str]:
+    """File UI node đổi mà theo ach-policy/hard-rules.yaml `acceptance_video` thì nghiệm thu cần video do verifier quay."""
+    rule = load_yaml(POLICY / "hard-rules.yaml").get("acceptance_video") or {}
+    nd = node_state(state, node)
+    if not rule or rank(state["risk_class"]) < rank(rule.get("min_risk", "R1")) or not nd.get("candidate_commit"):
+        return []
+    changed = [p for _, p in changed_paths(nd["start_commit"], nd["candidate_commit"])]
+    return [p for p in changed if matches(p, rule.get("paths")) and not matches(p, rule.get("exclude"))]
+
+
+def evidence_videos(ev: dict | None, own_only: bool = True) -> list[dict]:
+    """Video của hidden e2e PASS trong evidence (test của chính node hoặc không gắn node; bỏ test kế thừa)."""
+    out = []
+    for h in (ev or {}).get("hidden") or []:
+        if h.get("kind") == "e2e" and h.get("outcome") == "pass" and not (own_only and h.get("inherited")):
+            out += [{**v, "test": h["id"], "covers": h.get("covers") or []} for v in h.get("videos") or []]
+    return out
+
+
 def compute_review(wid: str, state: dict, node: str, ev: dict, record: bool) -> dict:
     """Tính toàn bộ gate EVIDENCE_READY cho một evidence. record=False: không ghi event (deliver, merge gate dùng lại)."""
     a = argparse.Namespace(node=node)
@@ -3479,6 +3647,9 @@ def compute_review(wid: str, state: dict, node: str, ev: dict, record: bool) -> 
                 or not is_ancestor(pnd["candidate_commit"], nd["candidate_commit"]):
             parent_ok, parent_why = False, f"{d}: {pnd.get('status')}"
     critic_fresh = (not valid) or nd.get("critic_plan_version", pv) == pv
+    ui_changed = video_required(state, node)
+    videos = evidence_videos(ev)
+    video_ok = not ui_changed or bool(videos) or waived(wid, "obligation", "ACCEPTANCE_VIDEO", pv)
     attested_missing = [k for k, o in task_obligations(state).items() if o.get("kind") == "attested"
                         and o.get("required") is True and k not in have_obs and not waived(wid, "obligation", k)]
     gates = [
@@ -3495,6 +3666,8 @@ def compute_review(wid: str, state: dict, node: str, ev: dict, record: bool) -> 
          handoff_status not in ("blocked", "replan_needed")),
         ("work item không ABANDONED", state.get("status") != "ABANDONED"),
         (f"tầng bắt buộc {required} có bằng chứng hoặc WAIVER layer= {missing or ''}", not missing),
+        (f"UI đổi ({len(ui_changed)} file): hidden e2e pass kèm video do verifier quay, hoặc WAIVER "
+         f"obligation=ACCEPTANCE_VIDEO ({len(videos)} video)", video_ok),
         (f"plan-review đạt (risk ≥ {pr_from})", pr_ok),
         ("guard không chặn", guard["status"] != "block"),
         (f"obligation tự khai có trong attestations.yaml kèm evidence {attested_missing or ''}", not attested_missing),
@@ -3510,7 +3683,8 @@ def compute_review(wid: str, state: dict, node: str, ev: dict, record: bool) -> 
                                                                                      and hv["verdict"] == "pass")),
     ]
     return {"gates": gates, "hv": hv, "crit": crit, "valid": valid, "probes": probes, "covered": covered,
-            "required": required, "missing": missing, "layer_waived": layer_waived, "cls": cls}
+            "required": required, "missing": missing, "layer_waived": layer_waived, "cls": cls,
+            "videos": videos, "ui_changed": ui_changed}
 
 
 def cmd_review(a):
@@ -3533,6 +3707,10 @@ def cmd_review(a):
             info(f"! finding high chưa có probe chứng minh: {unproven} (ach probe {wid} {a.node})")
     for x in missing:
         info(f"  thiếu tầng {x}: nếu chấp nhận thì ach event {wid} WAIVER layer={x} reason='…'")
+    if rv["videos"]:
+        info("Video nghiệm thu (verifier quay từ hidden e2e; xem trước khi ach approve):")
+        for v in rv["videos"]:
+            info(f"  {v['test']} ({', '.join(v['covers'])}): {v['file']}  sha256 {v['sha256'][:12]}")
     if cls.get("human_approval"):
         need = 2 if cls.get("two_person") else 1
         info(f"! risk {state['risk_class']} cần {need} người duyệt trước deliver: ach approve {wid} {a.node} --by '…'")
@@ -3548,7 +3726,9 @@ def cmd_review(a):
                 "waivers": [{k: e.get(k) for k in ("ac", "obligation", "layer", "regression", "reason",
                                                    "plan_version") if e.get(k) is not None}
                             for e in read_events(wid) if e["event_type"] == "WAIVER"],
-                "approvals": approvals, "reviewed_at": now()}
+                "approvals": approvals, "reviewed_at": now(),
+                "acceptance_videos": [{k: v.get(k) for k in ("test", "covers", "file", "sha256", "bytes")}
+                                      for v in rv["videos"]]}
     dump_yaml(work_dir(wid) / "review" / f"{a.node}.yaml", gate_doc)
     if all(g for _, g in gates):
         emit(wid, "EVIDENCE_READY", node=a.node, evidence_refs=[ev["evidence_id"]], commit=nd["candidate_commit"],
@@ -3557,9 +3737,9 @@ def cmd_review(a):
         nd["status"] = "evidence_ready"
         state["status"] = "EVIDENCE_READY"
         save_state(wid, state)
-        need_ap = cls.get("human_approval") or any(o.get("kind") == "human" and o.get("required") is True
-                                                    and k != "DEPLOYMENT_FOLLOWUP"
-                                                    for k, o in task_obligations(state).items())
+        need_ap = cls.get("human_approval") or bool(rv["videos"]) or any(
+            o.get("kind") == "human" and o.get("required") is True and k != "DEPLOYMENT_FOLLOWUP"
+            for k, o in task_obligations(state).items())
         info(f"\nEVIDENCE_READY. Tùy chọn: ach sandbox summary {wid} --node {a.node}.  "
              + (f"Cần người duyệt: ach approve {wid} {a.node} --by '…', rồi " if need_ap else "Giao: ")
              + f"ach deliver {wid} {a.node}")
@@ -3676,8 +3856,15 @@ def cmd_approve(a):
             and e.get("tree") == tree and e.get("evidence_id") == evid and e.get("approved_by") == a.by]
     if prev:
         die(f"{a.by} đã duyệt đúng tree và evidence này")
+    videos = evidence_videos(load_yaml(RUNTIME / "evidence" / evid / "evidence.yaml")) if evid else []
+    if videos and not a.watched_videos:
+        info("Evidence có video nghiệm thu; xem hết rồi duyệt lại với --watched-videos:")
+        for v in videos:
+            info(f"  {v['test']} ({', '.join(v['covers'])}): {v['file']}")
+        die("chưa xác nhận đã xem video nghiệm thu")
     gate = work_dir(wid) / "review" / f"{a.node}.yaml"
     emit(wid, "APPROVED", node=a.node, approved_by=a.by, tree=tree, commit=nd["candidate_commit"],
+         videos_reviewed=sorted(v["sha256"] for v in videos),
          evidence_id=evid, merge_commit=(nd.get("merge") or {}).get("commit"),
          gate_sha256=sha256(gate.read_bytes()) if gate.exists() else None,
          note=a.note or "", risk_class=state["risk_class"], decided_by="operator")
@@ -3764,6 +3951,14 @@ def cmd_deliver(a):
     cls = thresholds()["classes"][state["risk_class"]]
     human_ob = [k for k, o in task_obligations(state).items() if o.get("kind") == "human" and o.get("required") is True
                 and k != "DEPLOYMENT_FOLLOWUP"]
+    tree, evid = approval_target(nd)
+    vids = sorted(v["sha256"] for v in evidence_videos(load_yaml(RUNTIME / "evidence" / evid / "evidence.yaml")))
+    if vids and not any(e["event_type"] == "APPROVED" and e.get("node") == a.node and e.get("tree") == tree
+                        and e.get("evidence_id") == evid and sorted(e.get("videos_reviewed") or []) == vids
+                        for e in read_events(wid)):
+        save_state(wid, state)
+        die(f"evidence {evid} có {len(vids)} video nghiệm thu chưa có người duyệt đã xem: "
+            f"ach approve {wid} {a.node} --by '…' --watched-videos rồi deliver lại")
     if cls.get("human_approval") or human_ob:
         tree, evid = approval_target(nd)
         who = {e.get("approved_by") for e in read_events(wid) if e["event_type"] == "APPROVED"
@@ -4409,7 +4604,7 @@ def cmd_event(a):
     return 0
 
 
-HOST_OBLIGATIONS = {"CRITIC_INDEPENDENCE", "PLAN_REVIEW"}
+HOST_OBLIGATIONS = {"CRITIC_INDEPENDENCE", "PLAN_REVIEW", "ACCEPTANCE_VIDEO"}
 
 
 def task_obligations(state: dict) -> dict[str, dict]:
@@ -4574,6 +4769,7 @@ def main(argv=None) -> int:
     p.add_argument("node")
     p.add_argument("--by", required=True, help="tên người duyệt")
     p.add_argument("--note")
+    p.add_argument("--watched-videos", action="store_true", help="xác nhận đã xem hết video nghiệm thu của evidence")
     p = sub("deliver", cmd_deliver, "merge gate (verify lại nếu base đã đi tiếp) rồi đẩy nhánh vào repo dự án")
     p.add_argument("wid")
     p.add_argument("node")

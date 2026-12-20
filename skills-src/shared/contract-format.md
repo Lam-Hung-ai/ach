@@ -75,8 +75,13 @@ mỗi AC, INV, giả định nằm trọn trên một dòng.
 - `[req]` chỉ dành cho lời người vận hành trong `request.md` (phần trước `## Tài liệu kèm`). Điều lấy từ tài
   liệu dán kèm phải qua một DEC do người xác nhận.
 - Tag phải thực sự ủng hộ khẳng định; `decided_by: source:<ref>` phải mở `<ref>` ra là thấy đúng điều đó.
-- `Kiểm: e2e | command | migration | manual` hiện không có runner cho hidden test: ở risk ≥ R1 AC đó cần
+- `Kiểm: command | migration | manual` hiện không có runner cho hidden test: ở risk ≥ R1 AC đó cần
   waiver lúc review. Ưu tiên hạ xuống `api` hoặc `unit`; không hạ được thì nói vì sao trong AC.
+- `Kiểm: e2e` chạy bằng Playwright trên app thật (backend + frontend build), verifier quay video làm bằng chứng
+  nghiệm thu. Dùng cho hành vi chỉ thấy trên giao diện hoặc cần hai người dùng cùng lúc. AC e2e phải nêu **nhãn hoặc
+  vai trò của phần tử** người dùng tương tác và điều thấy được (vd. nút "Chia sẻ trong tổ chức", tin nhắn hiện bên
+  người kia trong 5 giây), vì hidden test viết trước khi UI tồn tại. Node đổi `frontend/src/**` từ R1 cần ít nhất
+  một AC `Kiểm: e2e`, nếu không thì review đòi `WAIVER obligation=ACCEPTANCE_VIDEO`.
 
 ## decisions.md
 

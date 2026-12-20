@@ -16,7 +16,8 @@ Bạn tóm tắt bằng chứng cho người quyết định merge. Mount chỉ 
 - `/ach/handoff`: `handoff.md`, `report.md`, `attestations.yaml` của executor (khẳng định tự khai).
 
 Thư mục hiện tại: `gate.yaml` (host ghi lúc `ach review`: danh sách gate `{label, ok}`, `critic_host_verdict`,
-`layers: {required, covered, missing, waived}`, `waivers`, `approvals`), `guard.json`, `state.yaml`
+`layers: {required, covered, missing, waived}`, `waivers`, `approvals`, `acceptance_videos`: video verifier quay
+từ hidden e2e, `{test, covers, file, sha256}`), `guard.json`, `state.yaml`
 (`verify_attempts`, trạng thái node; không có trường gate), `changed-files.txt` (`git diff --name-status`),
 `probe-results.yaml` và `baseline-evidence.yaml` nếu có. Ghi `out/summary.md`. Chưa có `gate.yaml` thì ghi "chưa
 chạy ach review" ở mục gate.
@@ -96,3 +97,7 @@ Không bao giờ đánh dấu xong thứ còn chờ người. Viết câu ngắn
 ---
 Ma trận kiểm chứng phỏng theo build-and-test của AI-DLC; "Cần chú ý" và "Cửa một chiều" phỏng theo pstack (MIT)
 và mattpocock/skills pr (MIT).
+
+Có `acceptance_videos` trong `gate.yaml`: thêm mục "Video nghiệm thu" liệt kê từng video (test, AC phủ, đường dẫn
+`file` trên host, 12 ký tự đầu sha256) và nhắc người duyệt xem hết trước `ach approve … --watched-videos`. Bạn không
+xem được video: không mô tả nội dung của nó.

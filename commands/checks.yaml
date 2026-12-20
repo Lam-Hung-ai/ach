@@ -26,6 +26,30 @@ blackbox:
     start: uv run --frozen --no-sync python /opt/ach/blackbox_app.py --port {port}
     health: http://127.0.0.1:{port}/health
     health_timeout_s: 120
+  # Hidden e2e (kind e2e): app thật đủ hai phần. Backend như trên (model chat giả của launcher); frontend build
+  # standalone với BACKEND_URL trỏ backend, phục vụ ở 127.0.0.1:3000. Runner chạy Playwright của harness
+  # (/opt/ach-e2e, cài trong template) dưới achrunner, chỉ tới được hai cổng này; mọi test quay video.
+  fullstack:
+    e2e: true
+    services:
+      - name: backend
+        cwd: backend
+        port: 8765
+        setup: uv sync --frozen
+        start: uv run --frozen --no-sync python /opt/ach/blackbox_app.py --port {port}
+        health: http://127.0.0.1:{port}/health
+        health_timeout_s: 120
+      - name: frontend
+        cwd: frontend
+        port: 3000
+        setup: >-
+          pnpm install --frozen-lockfile --ignore-scripts &&
+          BACKEND_URL=http://127.0.0.1:8765 NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build &&
+          mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/ &&
+          cp -r public .next/standalone/
+        start: env PORT={port} HOSTNAME=127.0.0.1 BACKEND_URL=http://127.0.0.1:8765 NEXT_TELEMETRY_DISABLED=1 node .next/standalone/server.js
+        health: http://127.0.0.1:{port}/login
+        health_timeout_s: 120
 
 setup:
   backend:
@@ -68,6 +92,19 @@ commands:
     junit: true
     # Chạy dưới achrunner, cwd = ~/hidden/backend (chỉ có file hidden, không có code app hay conftest của repo).
     cmd: ACH_BASE_URL=http://127.0.0.1:{port} /opt/ach-runner/bin/pytest -q -p no:cacheprovider --rootdir=. -o addopts= --timeout=120 --junitxml={junit} {targets}
+  fe-e2e-hidden:
+    area: frontend
+    areas: [backend, frontend]       # regression e2e chạy khi commit đổi backend hoặc frontend
+    cwd: frontend
+    blackbox: fullstack
+    junit: true
+    video: true
+    # Chạy dưới achrunner, cwd = ~/hidden/frontend (chỉ có file hidden; node_modules trỏ /opt/ach-e2e).
+    # {artifacts}: thư mục video của test này (host lấy về evidence).
+    cmd: >-
+      PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright ACH_BASE_URL=http://127.0.0.1:3000 ACH_API_URL=http://127.0.0.1:8765
+      ACH_E2E_OUT={artifacts} ACH_E2E_JUNIT={junit}
+      /opt/ach-e2e/node_modules/.bin/playwright test -c /opt/ach-e2e/ach.config.mjs {targets}
   be-openapi-contract:
     area: frontend
     cwd: frontend

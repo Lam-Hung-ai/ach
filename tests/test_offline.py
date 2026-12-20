@@ -305,6 +305,54 @@ o2.mkdir(parents=True)
 (o2 / "same.py").write_text("2")
 raises(lambda: ach.overlay_files([TMP / "o1", TMP / "o2"], TMP / "ov"))
 
+# ---------------------------------------------------------------- hidden e2e: manifest, môi trường fullstack, video
+e2e_dir = h / "files/frontend/e2e/hidden/t1"
+e2e_dir.mkdir(parents=True)
+(e2e_dir / "support.ts").write_text("export const x = 1;\n")
+(e2e_dir / "share.spec.ts").write_text('import { test, expect } from "ach-e2e";\nimport { x } from "./support";\n'
+                                        'import fs from "node:fs";\n')
+m = yaml.safe_load((h / "MANIFEST.yaml").read_text())
+m["tests"] = [t for t in m["tests"] if t["id"] == "HT-1"] + [
+    {"id": "HT-E", "node": "T1", "kind": "e2e", "check": "harness:fe-e2e-hidden", "covers": ["AC-1"],
+     "path": "frontend/e2e/hidden/t1/share.spec.ts", "expect_on_base": "fail", "failure_signature": "toBeVisible"}]
+(h / "MANIFEST.yaml").write_text(yaml.safe_dump(m))
+snap_e, _ = ach.snapshot_hidden(W, TMP / "snap-e2e")
+ok(ach.validate_manifest(hst, ach.load_manifest(snap_e), snap_e / "files") == [], "e2e hợp lệ")
+(e2e_dir / "bad.ts").write_text('import { api } from "@/lib/api/client";\nimport y from "../../../../src/app/x";\n')
+m["tests"].append({"id": "HT-F", "node": "T1", "kind": "unit", "check": "harness:fe-e2e-hidden", "covers": ["AC-1"],
+                   "path": "frontend/e2e/hidden/t1/share.spec.ts::x", "expect_on_base": "fail",
+                   "failure_signature": "x"})
+(h / "MANIFEST.yaml").write_text(yaml.safe_dump(m))
+snap_e2, _ = ach.snapshot_hidden(W, TMP / "snap-e2e2")
+errs = ach.validate_manifest(hst, ach.load_manifest(snap_e2), snap_e2 / "files")
+ok(any("'@/lib/api/client'" in e for e in errs) and any("src/app/x" in e for e in errs), errs)
+ok(any("chỉ cho kind e2e" in e for e in errs) and any("không dùng '::'" in e for e in errs), errs)
+shutil.rmtree(h / "files/frontend")
+m["tests"] = [t for t in m["tests"] if t["id"] == "HT-1"]
+(h / "MANIFEST.yaml").write_text(yaml.safe_dump(m))
+svc = ach.bb_services("fullstack")
+ok([x["name"] for x in svc] == ["backend", "frontend"] and ach.commands()["blackbox"]["fullstack"].get("e2e"))
+ok(ach.bb_services("backend")[0]["port"] == 8765)
+okst = {k: {"outcome": "pass"} for k in ("users", "health-backend", "health-frontend", "probe-db")}
+ok(ach.bb_ready("fullstack", okst) and not ach.bb_ready("fullstack", {**okst, "probe-db": {"outcome": "fail"}}))
+ok(not ach.bb_ready("fullstack", {k: v for k, v in okst.items() if k != "health-frontend"}))
+ev_v = {"hidden": [
+    {"id": "HT-E", "kind": "e2e", "outcome": "pass", "covers": ["AC-1"], "videos": [{"file": "a.webm", "sha256": "s1"}]},
+    {"id": "HT-G", "kind": "e2e", "outcome": "fail", "videos": [{"file": "b.webm", "sha256": "s2"}]},
+    {"id": "HT-H", "kind": "e2e", "outcome": "pass", "inherited": True, "videos": [{"file": "c.webm", "sha256": "s3"}]}]}
+ok([v["sha256"] for v in ach.evidence_videos(ev_v)] == ["s1"], "chỉ video của test pass, không kế thừa")
+c_e2e = ach.commands()["commands"]["fe-e2e-hidden"]
+ok(ach.junit_cases_for({"path": "frontend/e2e/hidden/t1/share.spec.ts"}, c_e2e,
+                       [{"classname": "e2e/hidden/t1/share.spec.ts", "name": "a", "file": ""}]) != [],
+   "junit Playwright: classname là path tính từ frontend/")
+vst = {"risk_class": "R1", "nodes": {"T1": {"start_commit": plan_c, "candidate_commit": cand}}}
+ui_base = commit({"frontend/src/features/x/a.tsx": "1\n", "frontend/src/generated/api/m.ts": "1\n"}, "ui base")
+ui_head = commit({"frontend/src/features/x/a.tsx": "2\n", "frontend/src/generated/api/m.ts": "2\n",
+                  "frontend/src/features/x/a.test.tsx": "t\n"}, "ui head")
+vst["nodes"]["T1"] = {"start_commit": ui_base, "candidate_commit": ui_head}
+ok(ach.video_required(vst, "T1") == ["frontend/src/features/x/a.tsx"], ach.video_required(vst, "T1"))
+ok(ach.video_required({**vst, "risk_class": "R0"}, "T1") == [], "dưới min_risk")
+
 # ---------------------------------------------------------------- regression chỉ chạy khi đã chứa merged_commit
 rdir = ach.VAULT / "regression" / "OLD"
 (rdir / "files").mkdir(parents=True)
@@ -321,6 +369,7 @@ ok(a1 != a2 and not a1.startswith(a2) and not a2.startswith(a1), (a1, a2))
 
 # ---------------------------------------------------------------- argparse
 for argv in (["sandbox", "exec", "W", "--node", "T1", "--rebase"], ["kg-revoke", "U", "--reason", "r", "--by", "b"],
+             ["approve", "W", "T1", "--by", "x", "--watched-videos"],
              ["decide", "W", "ESC-0001", "A", "--scope", "project", "--weakens-control", "no", "--note", "n"],
              ["curate", "check", "W", "--candidate", "x", "--failure-signature", "E"]):
     try:

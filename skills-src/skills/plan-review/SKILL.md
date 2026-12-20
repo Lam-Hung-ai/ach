@@ -31,7 +31,8 @@ không?
 
 A. **Trùng lặp**: AC nói cùng một điều; node làm cùng một việc.
 B. **Mơ hồ**: tính từ không đo được (nhanh, an toàn, mượt, hợp lý); placeholder; AC không có quan sát cụ thể;
-   `Kiểm: e2e|command|migration|manual` không nói vì sao không hạ được xuống `api`/`unit`.
+   `Kiểm: command|migration|manual` không nói vì sao không hạ được xuống `api`/`unit`; AC `Kiểm: e2e` không nêu
+   nhãn/vai trò phần tử và điều thấy được; node đổi `frontend/src/**` (từ R1) mà không AC nào của node là `e2e`.
 C. **Thiếu đặc tả**: node chạm file hoặc thành phần mà contract không nhắc; AC hành vi mới chỉ có đường đúng;
    AC chặn (403, 404) không có đối chứng dương.
 D. **Lệch nguồn**: AC hoặc INV mâu thuẫn với DEC, knowledge unit, ADR hay `backend/AGENTS.md`; tag không thực

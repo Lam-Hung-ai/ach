@@ -1,6 +1,6 @@
 ---
 name: hidden-tests
-description: ACH hidden-writer. Viết hidden test hành vi từ contract (trước khi executor bắt đầu) vào /ach/hidden kèm MANIFEST.yaml có covers, seam, kỳ vọng trên base và chữ ký lỗi; test API là black-box gọi HTTP; sửa theo kết quả ach hidden-baseline. Executor không bao giờ thấy các test này. Gọi với <WID>.
+description: ACH hidden-writer. Viết hidden test hành vi từ contract (trước khi executor bắt đầu) vào /ach/hidden kèm MANIFEST.yaml có covers, seam, kỳ vọng trên base và chữ ký lỗi; test API là black-box gọi HTTP; test e2e là kịch bản Playwright trên app thật mà verifier quay video làm bằng chứng nghiệm thu; sửa theo kết quả ach hidden-baseline. Executor không bao giờ thấy các test này. Gọi với <WID>.
 disable-model-invocation: true
 targets: ["*"]
 ---
@@ -46,9 +46,13 @@ Seam của AC là dòng `Kiểm:` trong contract và `observable_via` của node
 | --- | --- | --- | --- |
 | `api` | `kind: api` | `harness:be-blackbox-hidden` | **Black-box**: app của candidate chạy thành HTTP server thật (user `achapp`), test chạy ở user khác (`achrunner`), chỉ gọi HTTP |
 | `unit` | `kind: unit` | `harness:be-pytest-hidden` (frontend: `harness:fe-vitest-hidden`) | In-process trong pytest/vitest của repo; chỉ là tín hiệu phụ (trace ghi `hidden_inprocess`) |
-| `e2e`, `command`, `migration`, `manual` | | | `gaps` (không có runner) |
+| `e2e` | `kind: e2e` | `harness:fe-e2e-hidden` | **Black-box trên trình duyệt**: backend + frontend (build production) của candidate chạy dưới `achapp`, Playwright chạy dưới `achrunner`; **mọi test được quay video** làm bằng chứng nghiệm thu |
+| `command`, `migration`, `manual` | | | `gaps` (không có runner) |
 
 Ở risk ≥ R1, AC `Kiểm: api` chỉ được tính Met khi có test **black-box** pass (hoặc người vận hành `WAIVER ac=`).
+Node đổi UI (`frontend/src/**`, từ R1) chỉ qua `ach review` khi có ít nhất một test `kind: e2e` của node pass kèm
+video; người duyệt xem video trước khi giao. Tính năng có giao diện: viết ít nhất một kịch bản e2e đi trọn luồng
+chính của AC (kể cả khi AC đó đã có test api), đặt `node` là node làm UI.
 
 Mọi giá trị trong assert (status code, tên field, error code) truy về một câu trong contract, `## Interface delta`
 hoặc `decisions.md`; ghi câu đó vào `oracle`. Contract không chốt chi tiết nào thì không assert nó và ghi vào
@@ -71,6 +75,51 @@ Môi trường chạy (do harness dựng, giống `tests/fixtures` của repo):
   trong `body`); `PUT /__ach/storage?url=<presigned url>` thay cho PUT của trình duyệt lên URL presigned.
 - Không có quyền đọc DB: kiểm "dữ liệu không đổi" bằng cách đọc lại qua API.
 
+### Test e2e (`kind: e2e`): kịch bản nghiệm thu có video
+
+Môi trường (do harness dựng):
+- Frontend: `http://127.0.0.1:3000` (base URL của Playwright: `page.goto("/login")`), bản `next build` của
+  candidate. Trình duyệt gọi API qua `/api/v1/...` cùng origin (Next chuyển tiếp tới backend). Backend như test
+  black-box (DB tạm dùng chung cho cả lần chạy, mailer giả); **model chat giả** trả lời đúng chuỗi
+  `Trợ lý ACH (giả lập) trả lời: <tin nhắn cuối của người dùng>`, stream từng từ; tên chat là vài từ đầu tin nhắn.
+- Runner: Playwright (bản `@playwright/test` của `frontend/pnpm-lock.yaml`), Chromium 1280×720, một worker, mỗi
+  test tối đa 180 giây, `expect` chờ tối đa 15 giây. cwd là `~/hidden/frontend`: chỉ có file hidden.
+- Chỉ import `@playwright/test`, helper `ach-e2e`, `node:*` và file helper của bạn dưới `frontend/e2e/hidden/`
+  (host từ chối import khác: không import code app, không `@/…`).
+
+Helper `ach-e2e` (dùng thay `@playwright/test`):
+
+```ts
+import { test, expect } from "ach-e2e";
+
+test("thành viên thấy và trò chuyện tiếp trong cuộc trò chuyện được chia sẻ", async ({ actor, ach }) => {
+  const owner = await actor("Chủ sở hữu");        // mỗi actor: context (cookie) riêng, video riêng, nhãn tên trên trang
+  const member = await actor("Thành viên");
+  await owner.goto("/register");
+  // … đăng ký qua UI; thư xác thực: (await ach.mailbox()).filter(l => l.to === email) → token trong body
+  await test.step("Chủ sở hữu chia sẻ trong tổ chức", async () => { /* … */ });
+  await expect(member.getByText("Trợ lý ACH (giả lập) trả lời: Câu hỏi tiếp")).toBeVisible();
+});
+```
+
+`ach.api` là request context tới backend (`http://127.0.0.1:8765`) cho dữ liệu phụ; `page.request` của một actor
+dùng chung cookie với trang đó (gọi `/api/v1/...` qua frontend, POST kèm header `Origin: http://127.0.0.1:3000`).
+
+Viết kịch bản như một **buổi demo cho người nghiệm thu**: video là thứ người duyệt xem.
+- Đi qua UI những bước AC nói tới (đăng nhập, bấm, gõ, thấy kết quả); dựng dữ liệu phụ (tài khoản, tổ chức) bằng
+  API nếu UI đó không phải điều đang nghiệm thu. Mỗi bước chính là một `test.step("…")` đặt tên tiếng Việt.
+- Selector theo vai trò và nhãn nhìn thấy (`getByRole('button', { name: … })`, `getByLabel`, `getByText`). Nhãn của
+  UI **mới** lấy từ contract (AC `Kiểm: e2e` phải nêu nhãn hay vai trò của phần tử); contract không chốt nhãn thì
+  dùng regex rộng theo nghĩa và ghi vào `out/contract-gaps.md`. Nhãn UI có sẵn đọc ở `/ach/repo/frontend/src`.
+- Assert điều người dùng thấy (văn bản, phần tử hiện/ẩn, URL), không assert chi tiết cài đặt (class CSS, test id
+  không có trong contract). Chờ bằng `expect(...)`, không `waitForTimeout` để đồng bộ; được thêm `waitForTimeout`
+  ngắn (≤ 1 giây) sau bước quan trọng chỉ để video dễ xem.
+- Cập nhật giữa hai người (một bên gửi, bên kia thấy): assert bên kia thấy trong giới hạn contract nêu (vd. "trong
+  5 giây" thì `toBeVisible({ timeout: 5_000 })`), không reload trang trừ khi contract cho phép.
+- Mỗi file một mục trong MANIFEST (không `::`); mọi test trong file tính chung. Chữ ký lỗi trên base thường là
+  `expect\(locator\)\.toBeVisible\(\) failed|waiting for getByRole\(.button., \{ name: .Chia sẻ` (khớp đúng phần
+  tử mới chưa có), không khớp lỗi đăng nhập hay trang không mở được.
+
 ### Test in-process (`kind: unit`)
 
 - Chỉ import thứ đã có trong `/ach/repo`: `pytest`, `httpx`, `tests.fixtures.*`, `tests.support.*`, module đã tồn
@@ -87,7 +136,9 @@ Backend: `/ach/hidden/files/backend/tests/hidden/__init__.py` (rỗng),
 unit nên ở hai thư mục con khác nhau (`<wid_slug>/api/`, `<wid_slug>/unit/`) vì `conftest.py` của black-box không
 được import code app. Test unit không viết `conftest.py`: fixture riêng đặt ngay trong file test.
 Frontend (hiếm): `/ach/hidden/files/frontend/src/__hidden__/<wid_slug>/<tên>.test.ts`.
-Mọi file phải nằm dưới `backend/tests/hidden/` hoặc `frontend/src/__hidden__/`; file ở chỗ khác làm host từ chối.
+E2E: `/ach/hidden/files/frontend/e2e/hidden/<wid_slug>/<tên>.spec.ts` (helper chung cùng thư mục, vd. `support.ts`).
+Mọi file phải nằm dưới `backend/tests/hidden/`, `frontend/src/__hidden__/` hoặc `frontend/e2e/hidden/`; file ở chỗ
+khác làm host từ chối.
 
 Verifier đọc junit: test có ID trong MANIFEST mà không có trong junit là `not_collected` (fail), test bị skip là
 fail. Hidden test áp cho node và node cha cũng chạy ở node con. Sau merge, `ach promote-hidden` chuyển test của node
@@ -125,13 +176,23 @@ tests:
     expect_on_base: pass
     why_pass_on_base: "hàm normalize đã có, AC-2 chỉ đổi chỗ gọi"
     oracle: "AC-2: tên được trim trước khi lưu"
+  - id: HT-4
+    covers: [AC-3]
+    node: T2                  # node làm UI
+    kind: e2e
+    check: harness:fe-e2e-hidden
+    path: frontend/e2e/hidden/<wid_slug>/share_live.spec.ts
+    expect_on_base: fail
+    failure_signature: 'waiting for getByRole\(.button., \{ name: .Chia sẻ trong tổ chức'
+    oracle: "AC-3: thành viên mở được cuộc trò chuyện được chia sẻ và thấy tin nhắn mới của chủ sở hữu"
 gaps:
-  - {id: AC-3, reason: "chỉ quan sát được trên trình duyệt thật"}
+  - {id: AC-5, reason: "migration dữ liệu cũ: không có runner"}
 ```
 
 Quy tắc host kiểm (`ach hidden-baseline`):
-- `kind: api` bắt buộc `check: harness:be-blackbox-hidden`; `be-blackbox-hidden` chỉ cho `kind: api`. `kind: unit`
-  dùng `harness:be-pytest-hidden` hoặc `harness:fe-vitest-hidden`.
+- `kind: api` bắt buộc `check: harness:be-blackbox-hidden`; `be-blackbox-hidden` chỉ cho `kind: api`. `kind: e2e`
+  bắt buộc `check: harness:fe-e2e-hidden` (file `*.spec.ts`, chỉ import được liệt kê ở trên) và ngược lại.
+  `kind: unit` dùng `harness:be-pytest-hidden` hoặc `harness:fe-vitest-hidden`.
 - File của test black-box và mọi `.py` trong thư mục của nó không được import `app`/`tests.fixtures`/`tests.support`/
   `tests.conftest`; file trong `path` phải tồn tại trong `files/`.
 - `path` tính từ gốc repo (`backend/…`), khác `targets` trong plan (tính từ `backend/`). Backend: mỗi mục một hàm
@@ -144,7 +205,7 @@ Quy tắc host kiểm (`ach hidden-baseline`):
   đường dẫn. Test frontend luôn cần chữ ký (vitest trả exit 1 cả khi không thấy file test).
 - `gaps` chỉ chứa ID có trong contract. Ở risk ≥ R1, mỗi AC trong gaps cần người vận hành ghi
   `ach event <WID> WAIVER ac=<AC> reason=…` (theo plan version hiện tại) thì mới qua `ach review`.
-- MANIFEST **chỉ có gaps** (mọi AC là `migration`, `e2e`…): `ach hidden-baseline` đạt khi mọi gap đã có WAIVER đó;
+- MANIFEST **chỉ có gaps** (mọi AC là `migration`, `command`…): `ach hidden-baseline` đạt khi mọi gap đã có WAIVER đó;
   không có sandbox nào chạy.
 
 ## Sau `ach hidden-baseline`

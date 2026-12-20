@@ -6,7 +6,9 @@ Chạy app của candidate thành HTTP server thật để hidden test API gọi
 - runner hidden test là user `achrunner` khác, chỉ gọi HTTP; app không đọc được test và không ghi được kết quả.
 
 Môi trường giống tests/fixtures (database, client, storage, mail) để app không cần dịch vụ ngoài: PostgreSQL tạm,
-Redis giả trong tiến trình, storage và mailer giả. Hai route phụ cho test black-box:
+Redis giả trong tiến trình, storage và mailer giả. Model chat là model giả của harness (không gọi provider nào):
+câu trả lời là "Trợ lý ACH (giả lập) trả lời: <tin nhắn cuối của người dùng>", stream từng từ; tên chat là vài từ
+đầu của tin nhắn. Hai route phụ cho test black-box:
 - GET  /__ach/mailbox            thư app đã "gửi" (purpose, to, subject, body)
 - PUT  /__ach/storage?url=<url>  thay cho PUT của trình duyệt lên presigned URL
 `tests/support` và `tests/fixtures` là đường dẫn được bảo vệ (executor không sửa được), nên lấy từ cây candidate vẫn
@@ -20,7 +22,8 @@ import sys
 sys.path.insert(0, os.getcwd())
 
 ENV = {
-    "ALLOWED_ORIGINS": '["http://localhost:3000"]',
+    "ALLOWED_ORIGINS": '["http://localhost:3000","http://127.0.0.1:3000"]',
+    "AGENT_FAKE_MODEL": "true",
     "LOG_FORMAT": "text",
     "JWT_SECRET": "ach-blackbox-only-signing-key-at-least-32-bytes",
     "COOKIE_SECURE": "false",
@@ -38,6 +41,65 @@ ENV = {
 }
 
 
+REPLY_PREFIX = "Trợ lý ACH (giả lập) trả lời: "
+
+
+def install_echo_model() -> None:
+    """Thay model giả tải (AGENT_FAKE_MODEL) bằng model lặp lại tin nhắn: tất định, đọc được trong video nghiệm thu."""
+    import asyncio
+    import re
+
+    from langchain_core.messages import AIMessage, AIMessageChunk
+    from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+
+    from app.modules.ai.models import fake
+
+    base = fake.LoadTestModel
+
+    def last_human(messages) -> str:
+        for m in reversed(messages):
+            if getattr(m, "type", "") == "human":
+                c = m.content
+                if isinstance(c, list):
+                    c = " ".join(x.get("text", "") if isinstance(x, dict) else str(x) for x in c)
+                return " ".join(str(c).split())
+        return ""
+
+    class EchoModel(base):
+        word_delay: float = 0.04
+
+        @property
+        def _llm_type(self) -> str:
+            return "ach-echo"
+
+        def _reply(self, messages) -> str:
+            text = last_human(messages)
+            if self.words and self.words < 10:          # build_title_model(): LoadTestModel(words=4)
+                quoted = re.search(r"<<<\s*(.*?)\s*>>>", text, re.S)     # prompt đặt tên bọc câu hỏi trong <<< >>>
+                return " ".join((quoted.group(1) if quoted else text).split()[:6]) or "Cuộc trò chuyện"
+            return REPLY_PREFIX + (text[:400] or "(trống)")
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=self._reply(messages)))])
+
+        def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+            for w in re.split(r"(\s+)", self._reply(messages)):
+                if w:
+                    yield ChatGenerationChunk(message=AIMessageChunk(content=w))
+
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            for w in re.split(r"(\s+)", self._reply(messages)):
+                if not w:
+                    continue
+                await asyncio.sleep(self.word_delay)
+                chunk = ChatGenerationChunk(message=AIMessageChunk(content=w))
+                if run_manager:
+                    await run_manager.on_llm_new_token(w, chunk=chunk)
+                yield chunk
+
+    fake.LoadTestModel = EchoModel
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8765)
@@ -50,6 +112,7 @@ def main() -> int:
         from app.config.settings import get_settings
 
         get_settings.cache_clear()
+        install_echo_model()
         apply_schema(connection)
         setup_checkpoints(url)
 
