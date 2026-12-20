@@ -80,8 +80,14 @@ Môi trường chạy (do harness dựng, giống `tests/fixtures` của repo):
 Môi trường (do harness dựng):
 - Frontend: `http://127.0.0.1:3000` (base URL của Playwright: `page.goto("/login")`), bản `next build` của
   candidate. Trình duyệt gọi API qua `/api/v1/...` cùng origin (Next chuyển tiếp tới backend). Backend như test
-  black-box (DB tạm dùng chung cho cả lần chạy, mailer giả); **model chat giả** trả lời đúng chuỗi
-  `Trợ lý ACH (giả lập) trả lời: <tin nhắn cuối của người dùng>`, stream từng từ; tên chat là vài từ đầu tin nhắn.
+  black-box (DB tạm dùng chung cho cả lần chạy, mailer giả); **model chat giả** tất định:
+  - mặc định trả lời đúng chuỗi `Trợ lý ACH (giả lập) trả lời: <tin nhắn cuối của người dùng>`, stream từng từ;
+    tên chat là vài từ đầu tin nhắn;
+  - tin nhắn chứa `[chậm]`: cùng câu trả lời nhưng lượt kéo dài khoảng 30 giây (dựng "đang có lượt chạy", dừng
+    lượt, người thứ hai gửi khi đang chạy);
+  - tin nhắn chứa `[hỏi]`: agent gọi `ask_user` một câu `Bạn chọn phương án nào?` với hai lựa chọn `Phương án A`,
+    `Phương án B`; sau khi được trả lời, agent viết `Trợ lý ACH (giả lập) đã nhận lựa chọn: <nhãn đã chọn>`.
+  Hai lệnh này cũng có trong test black-box `kind: api` (cùng launcher).
 - Runner: Playwright (bản `@playwright/test` của `frontend/pnpm-lock.yaml`), Chromium 1280×720, một worker, mỗi
   test tối đa 180 giây, `expect` chờ tối đa 15 giây. cwd là `~/hidden/frontend`: chỉ có file hidden.
 - Chỉ import `@playwright/test`, helper `ach-e2e`, `node:*` và file helper của bạn dưới `frontend/e2e/hidden/`

@@ -128,7 +128,8 @@ ach-devstack logs           # log backend/frontend khi trang lỗi;  ach-devstac
 ```
 
 - Đăng ký tài khoản qua UI hoặc API; thư xác thực đọc ở `GET http://127.0.0.1:8765/__ach/mailbox`. Model chat giả
-  trả lời `Trợ lý ACH (giả lập) trả lời: <tin nhắn của bạn>`. Cần hai người dùng thì mở hai context/tab riêng.
+  trả lời `Trợ lý ACH (giả lập) trả lời: <tin nhắn của bạn>`; tin chứa `[chậm]` làm lượt kéo dài ~30 giây, tin chứa
+  `[hỏi]` làm agent gọi `ask_user` ("Phương án A"/"Phương án B"). Cần hai người dùng thì mở hai context/tab riêng.
 - Soi console error, request 4xx/5xx, trạng thái loading/lỗi/rỗng, quyền của người dùng khác.
 - Ảnh chụp và ghi chú là để bạn tự kiểm, không phải bằng chứng: ghi kết quả vào report ("Check đã chạy"), không
   commit ảnh. Nghiệm thu UI là **video do verifier của host quay** từ hidden e2e mà bạn không thấy.

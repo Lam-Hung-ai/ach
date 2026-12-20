@@ -680,9 +680,11 @@ def attach_hint(name: str, skill: str, args: str) -> None:
 def fetch_sandbox_branch(name: str, branch: str) -> str:
     st = staging()
     remote = f"sandbox-{name}"
+    # sbx gỡ remote khi sandbox dừng và gắn lại khi nó chạy: khởi động trước rồi mới kiểm.
+    if name in sbx_names():
+        sbx("exec", name, "true", check=False)
     if remote not in git("remote", cwd=st).split():
         die(f"staging chưa có remote {remote}. Sandbox {name} có còn không? (sbx ls)")
-    sbx("exec", name, "true")                         # remote chỉ dùng được khi sandbox chạy
     dirty = sbx_sh(name, "git status --porcelain").stdout.strip()
     if dirty:
         warn(f"sandbox {name} còn thay đổi chưa commit (sẽ KHÔNG được lấy):\n{dirty}")

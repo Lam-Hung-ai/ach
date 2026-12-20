@@ -6,9 +6,9 @@ Chạy app của candidate thành HTTP server thật để hidden test API gọi
 - runner hidden test là user `achrunner` khác, chỉ gọi HTTP; app không đọc được test và không ghi được kết quả.
 
 Môi trường giống tests/fixtures (database, client, storage, mail) để app không cần dịch vụ ngoài: PostgreSQL tạm,
-Redis giả trong tiến trình, storage và mailer giả. Model chat là model giả của harness (không gọi provider nào):
-câu trả lời là "Trợ lý ACH (giả lập) trả lời: <tin nhắn cuối của người dùng>", stream từng từ; tên chat là vài từ
-đầu của tin nhắn. Hai route phụ cho test black-box:
+Redis giả trong tiến trình, storage và mailer giả. Model chat là model giả tất định của harness (không gọi provider
+nào; xem install_echo_model: trả lời lặp tin nhắn, "[chậm]" kéo dài lượt ~30 giây, "[hỏi]" gọi ask_user). Hai route
+phụ cho test black-box:
 - GET  /__ach/mailbox            thư app đã "gửi" (purpose, to, subject, body)
 - PUT  /__ach/storage?url=<url>  thay cho PUT của trình duyệt lên presigned URL
 `tests/support` và `tests/fixtures` là đường dẫn được bảo vệ (executor không sửa được), nên lấy từ cây candidate vẫn
@@ -44,10 +44,22 @@ ENV = {
 REPLY_PREFIX = "Trợ lý ACH (giả lập) trả lời: "
 
 
+SLOW_TAG = "[chậm]"
+ASK_TAG = "[hỏi]"
+ASK_QUESTION = "Bạn chọn phương án nào?"
+
+
 def install_echo_model() -> None:
-    """Thay model giả tải (AGENT_FAKE_MODEL) bằng model lặp lại tin nhắn: tất định, đọc được trong video nghiệm thu."""
+    """Thay model giả tải (AGENT_FAKE_MODEL) bằng model tất định, đọc được trong video nghiệm thu:
+    - mặc định: "Trợ lý ACH (giả lập) trả lời: <tin nhắn>", stream từng từ (~0,04 giây/từ);
+    - tin nhắn có "[chậm]": cùng câu trả lời nhưng kéo dài ~30 giây (dựng "đang có lượt chạy");
+    - tin nhắn có "[hỏi]": gọi tool ask_user một câu "Bạn chọn phương án nào?" với "Phương án A"/"Phương án B";
+      sau khi người dùng trả lời: "Trợ lý ACH (giả lập) đã nhận lựa chọn: <nhãn đã chọn hoặc chữ đã gõ>".
+    Tên chat (build_title_model) là vài từ đầu của câu hỏi."""
     import asyncio
+    import json
     import re
+    from uuid import uuid4
 
     from langchain_core.messages import AIMessage, AIMessageChunk
     from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
@@ -56,14 +68,27 @@ def install_echo_model() -> None:
 
     base = fake.LoadTestModel
 
+    def text_of(m) -> str:
+        c = m.content
+        if isinstance(c, list):
+            c = " ".join(x.get("text", "") if isinstance(x, dict) else str(x) for x in c)
+        return " ".join(str(c).split())
+
     def last_human(messages) -> str:
         for m in reversed(messages):
             if getattr(m, "type", "") == "human":
-                c = m.content
-                if isinstance(c, list):
-                    c = " ".join(x.get("text", "") if isinstance(x, dict) else str(x) for x in c)
-                return " ".join(str(c).split())
+                return text_of(m)
         return ""
+
+    def answer_of(tool_message) -> str:
+        try:
+            data = json.loads(tool_message.content)
+            got = []
+            for a in data.get("answers") or []:
+                got += list(a.get("selected") or []) + ([a["typed"]] if a.get("typed") else [])
+            return ", ".join(got) or "(trống)"
+        except (TypeError, ValueError, AttributeError):
+            return text_of(tool_message)[:200]
 
     class EchoModel(base):
         word_delay: float = 0.04
@@ -72,26 +97,56 @@ def install_echo_model() -> None:
         def _llm_type(self) -> str:
             return "ach-echo"
 
-        def _reply(self, messages) -> str:
+        def _plan(self, messages):
+            """(văn bản, tool_calls, giây/từ)."""
             text = last_human(messages)
             if self.words and self.words < 10:          # build_title_model(): LoadTestModel(words=4)
                 quoted = re.search(r"<<<\s*(.*?)\s*>>>", text, re.S)     # prompt đặt tên bọc câu hỏi trong <<< >>>
-                return " ".join((quoted.group(1) if quoted else text).split()[:6]) or "Cuộc trò chuyện"
-            return REPLY_PREFIX + (text[:400] or "(trống)")
+                return " ".join((quoted.group(1) if quoted else text).split()[:6]) or "Cuộc trò chuyện", [], 0
+            last = messages[-1] if messages else None
+            if getattr(last, "type", "") == "tool":
+                return "Trợ lý ACH (giả lập) đã nhận lựa chọn: " + answer_of(last), [], self.word_delay
+            if ASK_TAG in text:
+                call = {"name": "ask_user", "id": f"call_ach_{uuid4().hex[:10]}", "args": {"questions": [{
+                    "question": ASK_QUESTION, "header": "Phương án",
+                    "options": [{"label": "Phương án A", "description": "Lựa chọn thứ nhất", "recommended": True},
+                                {"label": "Phương án B", "description": "Lựa chọn thứ hai"}]}]}}
+                return "", [call], 0
+            reply = REPLY_PREFIX + (text[:400] or "(trống)")
+            if SLOW_TAG in text:
+                words = len(re.findall(r"\S+", reply)) or 1
+                return reply, [], max(0.3, 30.0 / words)
+            return reply, [], self.word_delay
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=self._reply(messages)))])
+            text, calls, _ = self._plan(messages)
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text, tool_calls=calls))])
+
+        @staticmethod
+        def _call_chunk(calls):
+            return ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[
+                {"name": c["name"], "args": json.dumps(c["args"], ensure_ascii=False), "id": c["id"], "index": i}
+                for i, c in enumerate(calls)]))
 
         def _stream(self, messages, stop=None, run_manager=None, **kwargs):
-            for w in re.split(r"(\s+)", self._reply(messages)):
+            text, calls, _ = self._plan(messages)
+            if calls:
+                yield self._call_chunk(calls)
+                return
+            for w in re.split(r"(\s+)", text):
                 if w:
                     yield ChatGenerationChunk(message=AIMessageChunk(content=w))
 
         async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
-            for w in re.split(r"(\s+)", self._reply(messages)):
+            text, calls, delay = self._plan(messages)
+            if calls:
+                yield self._call_chunk(calls)
+                return
+            for w in re.split(r"(\s+)", text):
                 if not w:
                     continue
-                await asyncio.sleep(self.word_delay)
+                if delay and w.strip():
+                    await asyncio.sleep(delay)
                 chunk = ChatGenerationChunk(message=AIMessageChunk(content=w))
                 if run_manager:
                     await run_manager.on_llm_new_token(w, chunk=chunk)

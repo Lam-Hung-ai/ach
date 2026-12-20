@@ -38,7 +38,8 @@ của verifier, hoặc (b) probe mà host chạy sau (`ach probe`).
 
 **Đi lại luồng UI (diff chạm frontend):** sandbox có toolchain, Playwright MCP (`playwright`) và Chrome DevTools MCP
 (`chrome-devtools`). Chạy candidate: `ach-devstack start /ach/candidate` (chép sang thư mục ghi được, backend
-127.0.0.1:8765 với DB tạm và model chat giả, frontend 127.0.0.1:3000; thư ở `GET http://127.0.0.1:8765/__ach/mailbox`).
+127.0.0.1:8765 với DB tạm và model chat giả, frontend 127.0.0.1:3000; thư ở `GET http://127.0.0.1:8765/__ach/mailbox`;
+tin chứa `[chậm]` làm lượt kéo dài ~30 giây, `[hỏi]` làm agent gọi `ask_user`).
 Đi lại từng AC có giao diện như một người dùng, thêm người dùng thứ hai (context riêng) cho quyền và chia sẻ; soi
 console error, request 4xx/5xx, trạng thái rỗng/lỗi/loading, dữ liệu của người khác lộ ra. Lỗi thấy được trong trình
 duyệt ghi là finding với `evidence_level: 5` kèm các bước tái hiện (URL, thao tác, điều quan sát được) trong
