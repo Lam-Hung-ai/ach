@@ -71,19 +71,23 @@ commands:
   be-ruff-format:
     area: backend
     cwd: backend
-    cmd: uv run --frozen --no-sync ruff format --check src tests
+    # Chỉ file .py node đổi (CI của repo không chạy format check; base có file chưa format theo ruff hiện hành).
+    scope: changed
+    suffixes: [".py"]
+    cmd: uv run --frozen --no-sync ruff format --check {targets}
   be-pytest:
     area: backend
     cwd: backend
-    # Test tự dựng PostgreSQL tạm bằng initdb/pg_ctl (template cài postgresql-18).
-    cmd: PATH=/usr/lib/postgresql/18/bin:$PATH uv run --frozen --no-sync pytest -q -p no:cacheprovider --junitxml={junit} {targets}
+    # Test tự dựng PostgreSQL tạm bằng initdb/pg_ctl (template cài postgresql-18). DATABASE_URL/JWT_SECRET là giá trị
+    # giả như job CI (settings đọc lúc import; test dùng DB tạm riêng).
+    cmd: DATABASE_URL=postgresql+psycopg://ci:ci@localhost:5432/ci JWT_SECRET=ci-only-placeholder-secret-not-used-0123456789 PATH=/usr/lib/postgresql/18/bin:$PATH uv run --frozen --no-sync pytest -q -p no:cacheprovider --junitxml={junit} {targets}
     junit: true
     default_targets: ""
   be-pytest-hidden:
     area: backend
     cwd: backend
     # -o addopts= : bỏ addopts mà candidate có thể đã thêm vào pyproject.
-    cmd: PATH=/usr/lib/postgresql/18/bin:$PATH uv run --frozen --no-sync pytest -q -p no:cacheprovider -o addopts= --junitxml={junit} {targets}
+    cmd: DATABASE_URL=postgresql+psycopg://ci:ci@localhost:5432/ci JWT_SECRET=ci-only-placeholder-secret-not-used-0123456789 PATH=/usr/lib/postgresql/18/bin:$PATH uv run --frozen --no-sync pytest -q -p no:cacheprovider -o addopts= --junitxml={junit} {targets}
     junit: true
   be-blackbox-hidden:
     area: backend

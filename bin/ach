@@ -3048,6 +3048,18 @@ def run_verification(wid: str, state: dict, node: str | None, commit: str, mode:
                                     "detail": "setup lỗi"})
                     continue
                 targets = reg.get("targets") or (pn.get("targets") or {}).get(cid) or []
+                if c.get("scope") == "changed":
+                    # Chỉ file node đổi (còn tồn tại), tính từ cwd của lệnh: lỗi có sẵn của base không tính cho node.
+                    base_c = state["nodes"][node]["start_commit"] if node else state["plan_commit"]
+                    pre = c["cwd"].rstrip("/") + "/"
+                    targets = sorted(p.removeprefix(pre) for st_, p in changed_paths(base_c, commit)
+                                     if p.startswith(pre) and p.endswith(tuple(c.get("suffixes") or [""]))
+                                     and (tree / p).is_file())
+                    if not targets:
+                        results.append({"id": cid, "layer": reg.get("layer"), "kind": reg.get("kind"),
+                                        "command_ref": reg["command_ref"], "targets": [], "outcome": "pass",
+                                        "detail": "node không đổi file nào thuộc phạm vi check"})
+                        continue
                 tstr = " ".join(shlex.quote(t) for t in targets) or c.get("default_targets", "")
                 r = box.step(cid, tree / c["cwd"], c["cmd"].format(targets=tstr, junit="{junit}"), evdir / "logs",
                              junit=bool(c.get("junit")))
