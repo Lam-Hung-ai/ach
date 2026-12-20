@@ -681,8 +681,14 @@ def sbx_create(name: str, workspace: Path, mounts: list[str], *, clone=False, te
             die(f"không chép được auth Codex vào {name}")
     if agent == "codex":
         # backend/AGENTS.md lớn hơn giới hạn 32 KiB mặc định của Codex.
-        sbx_sh(name, "mkdir -p ~/.codex && grep -q project_doc_max_bytes ~/.codex/config.toml 2>/dev/null "
-                     "|| echo 'project_doc_max_bytes = 262144' >> ~/.codex/config.toml")
+        # Khóa top-level phải đứng TRƯỚC mọi bảng [..] của TOML (nối cuối file thì rơi vào bảng cuối, bị bỏ qua).
+        # Critic/agent review cần suy luận cao (mặc định của kit có thể là none).
+        sbx_sh(name, "mkdir -p ~/.codex && touch ~/.codex/config.toml && python3 - <<'PY'\n"
+                     "import os, re\n"
+                     "p = os.path.expanduser('~/.codex/config.toml'); t = open(p).read()\n"
+                     "t = re.sub(r'(?m)^(project_doc_max_bytes|model_reasoning_effort)\\s*=.*\\n?', '', t)\n"
+                     "open(p, 'w').write('project_doc_max_bytes = 262144\\nmodel_reasoning_effort = \"high\"\\n' + t)\n"
+                     "PY")
 
 
 def apply_role_network(name: str, role: str) -> None:
