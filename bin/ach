@@ -256,6 +256,11 @@ def safe_copytree(src: Path, dst: Path, ignore=None) -> list[str]:
                     skipped.append(str(rel / f))
                     continue
                 data = fh.read()
+            if b"\0" not in data[:4096]:
+                txt = data.decode("utf-8", "surrogateescape")
+                if has_secret(txt):
+                    warn(f"che credential trong {rel / f} khi chép (agent đã ghi chuỗi giống token)")
+                    data = mask_text(txt).encode("utf-8", "surrogateescape")
             host_write(dst / rel / f, data)
     if skipped:
         warn(f"bỏ {len(skipped)} mục không phải file thường (symlink…) khi chép {src}: {skipped[:5]}")
@@ -269,7 +274,11 @@ def read_agent_text(path: Path, root: Path) -> str | None:
         return None
     if root.resolve() not in path.resolve().parents or path.is_symlink() or not path.is_file():
         die(f"{path}: không phải file thường trong {root} (symlink hoặc trỏ ra ngoài); từ chối đọc")
-    return _read_nofollow(path).decode("utf-8", errors="replace")
+    text = _read_nofollow(path).decode("utf-8", errors="replace")
+    if has_secret(text):
+        warn(f"{path}: có chuỗi giống credential, đã che khi đọc")
+        text = mask_text(text)
+    return text
 
 
 def load_agent_yaml(path: Path, root: Path, default=None):
@@ -290,9 +299,29 @@ def thresholds() -> dict:
     return load_yaml(POLICY / "thresholds.yaml")
 
 
+def secret_values() -> list[str]:
+    """Giá trị credential thật đang có trên host (để che đúng chuỗi, không chỉ theo mẫu)."""
+    try:
+        var = cfg().get("auth_env_var", "CLAUDE_CODE_OAUTH_TOKEN")
+    except AchError:
+        var = "CLAUDE_CODE_OAUTH_TOKEN"
+    names = [var, "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"]
+    return [v for v in (os.environ.get(n, "") for n in names) if len(v) >= 16]
+
+
+def mask_text(t: str) -> str:
+    for v in secret_values():
+        t = t.replace(v, "<REDACTED>")
+    return SECRET_RE.sub("<REDACTED>", t)
+
+
+def has_secret(t: str) -> bool:
+    return bool(SECRET_RE.search(t)) or any(v in t for v in secret_values())
+
+
 def mask(v):
     if isinstance(v, str):
-        return SECRET_RE.sub("<REDACTED>", v)
+        return mask_text(v)
     if isinstance(v, list):
         return [mask(x) for x in v]
     if isinstance(v, dict):
@@ -573,8 +602,15 @@ def preflight_network() -> None:
 
 
 def sbx_create(name: str, workspace: Path, mounts: list[str], *, clone=False, template=None,
-               budget_kind="agent", env: dict | None = None, replace=False, agent: str = "claude") -> None:
+               budget_kind="agent", env: dict | None = None, replace=False, agent: str = "claude",
+               agent_auth: bool = True) -> None:
+    """agent_auth=False cho sandbox không có agent (verify, probe, curate): không bao giờ nhận credential."""
     preflight_network()
+    oauth = agent == "claude" and agent_auth and cfg().get("auth") == "oauth_env"
+    var = cfg().get("auth_env_var", "CLAUDE_CODE_OAUTH_TOKEN")
+    if oauth and not os.environ.get(var):
+        die(f"ach.yaml auth: oauth_env nhưng {var} không có trong môi trường của shell này "
+            "(đã export trong ~/.bashrc thì mở shell mới)")
     if name in sbx_names():
         if not replace:
             die(f"sandbox {name} đã tồn tại. Gắn vào: sbx run --name {name}   Xóa: sbx rm --force {name}")
@@ -594,12 +630,21 @@ def sbx_create(name: str, workspace: Path, mounts: list[str], *, clone=False, te
         args += ["--memory", str(b["memory"])]
     for k, v in (env or {}).items():
         args += ["-e", f"{k}={v}"]
+    if oauth:
+        args += ["-e", var]            # chỉ tên biến: sbx lấy giá trị từ môi trường host, không lộ trên dòng lệnh
     args += [agent, str(workspace), *mounts]
     info(f"sbx {shlex.join(args)}")
     sbx(*args)
     allow = (load_yaml(POLICY / "network.yaml").get("agent_allow") or {}).get(agent) or []
     if allow:
         sbx("policy", "allow", "network", "--sandbox", name, ",".join(allow))
+    if oauth:
+        # Kit claude của sbx đặt apiKeyHelper "echo proxy-managed" (API key qua proxy), thứ này thắng OAuth token.
+        r = sbx_sh(name, "python3 -c \"import json,os;p=os.path.expanduser('~/.claude/settings.json');"
+                         "d=json.load(open(p));d.pop('apiKeyHelper',None);json.dump(d,open(p,'w'),indent=2)\" "
+                         "&& ! grep -q apiKeyHelper ~/.claude/settings.json")
+        if r.returncode != 0:
+            die(f"không bỏ được apiKeyHelper trong {name}: agent sẽ không xác thực được bằng OAuth token")
     if agent == "codex":
         # backend/AGENTS.md lớn hơn giới hạn 32 KiB mặc định của Codex.
         sbx_sh(name, "mkdir -p ~/.codex && grep -q project_doc_max_bytes ~/.codex/config.toml 2>/dev/null "
@@ -1256,6 +1301,9 @@ def plan_branch_guard(wid: str, base: str, commit: str, request_commit: str | No
     for meta, path in raw_modes(base, commit):
         if len(meta) >= 2 and meta[1] in ("120000", "160000"):
             errs.append(f"planner thêm symlink/submodule: {path}")
+    for path, sign, text in diff_lines(base, commit):
+        if sign == "+" and has_secret(text):
+            errs.append(f"planner ghi chuỗi giống credential vào {path}")
     return errs
 
 
@@ -1376,6 +1424,8 @@ def run_guard(state: dict, node: str, base: str, head: str, attest: dict | None 
         elif new_mode == "100755" and meta[0] != ":100755":
             flags.append({"kind": "executable", "path": path})
     for path, sign, text in diff_lines(base, head):
+        if sign == "+" and has_secret(text):
+            violations.append({"kind": "secret_in_diff", "path": path, "line": "<chuỗi giống credential, đã che>"})
         if sign == "+" and "[DEBUG-" in text:
             violations.append({"kind": "debug_leftover", "path": path, "line": text.strip()[:120]})
         if sign == "+":
@@ -1439,7 +1489,15 @@ def cmd_doctor(a):
     line(sbx("policy", "ls", check=False).returncode == 0, "global network policy đã khởi tạo",
          "ach policy-sync --init deny-all --apply")
     secrets = sbx("secret", "ls", check=False).stdout
-    line("anthropic" in secrets, "có secret anthropic (API key do proxy chèn)",
+    if cfg().get("auth") == "oauth_env":
+        var = cfg().get("auth_env_var", "CLAUDE_CODE_OAUTH_TOKEN")
+        line(bool(os.environ.get(var)), f"auth: oauth_env, có {var} trong môi trường (vai có agent nhận token)",
+             f"export {var}=… (claude setup-token), mở shell mới")
+        warn(f"oauth_env: {var} nằm TRONG VM của plan/hidden/exec/critic/summary/retro/escalate/bootstrap (agent có "
+             "sudo). Guard chặn diff có chuỗi giống credential; host che chuỗi đó khi chép output. Sandbox verify không "
+             "nhận token.")
+    else:
+        line("anthropic" in secrets, "có secret anthropic (API key do proxy chèn)",
          "sbx secret set anthropic   (không /login trong sandbox: token sẽ nằm trong VM nơi agent có sudo)")
     fwd = sbx("settings", "get", "ssh.agentForwardingEnabled", check=False).stdout.strip()
     line(fwd.lower().endswith("false"), f"ssh.agentForwardingEnabled = {fwd or '?'}",
@@ -2344,7 +2402,8 @@ class VerifyBox:
         shutil.rmtree(self.results, ignore_errors=True)
         self.results.mkdir(parents=True)
         sbx_create(self.name, mount_dir, [f"{self.results}:/ach/results"], template=cfg()["template"],
-                   budget_kind="verifier", env={"NEXT_TELEMETRY_DISABLED": "1", "CI": "1"}, replace=True)
+                   budget_kind="verifier", env={"NEXT_TELEMETRY_DISABLED": "1", "CI": "1"}, replace=True,
+                   agent_auth=False)
         apply_role_network(self.name, "verify")
 
     def step(self, step_id: str, cwd: Path | str, cmd: str, logdir: Path, junit: bool = False,

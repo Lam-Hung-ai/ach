@@ -384,5 +384,23 @@ ach.emit(WW, "HIDDEN_BASELINE", plan_commit="P1", node_digests={"T1": "d1", "T2"
 ok(ach.baseline_ok_for(WW, bst, "T1", "d1") and not ach.baseline_ok_for(WW, bst, "T2", "d2"))
 ok(not ach.baseline_ok_for(WW, bst, "T1", "other"), "digest khác")
 
+# ---------------------------------------------------------------- credential: che và chặn
+os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = "sk-ant-oat01-TESTTOKENVALUE0123456789abcdef"
+ach.cfg = lambda: {"auth_env_var": "CLAUDE_CODE_OAUTH_TOKEN", "template": "t"}
+ok(ach.has_secret("x sk-ant-oat01-TESTTOKENVALUE0123456789abcdef y"))
+ok("TESTTOKENVALUE" not in ach.mask_text("token=sk-ant-oat01-TESTTOKENVALUE0123456789abcdef"))
+leak = TMP / "leak-src"
+leak.mkdir()
+(leak / "handoff.md").write_text("status: done\ntoken sk-ant-oat01-TESTTOKENVALUE0123456789abcdef\n")
+ach.safe_copytree(leak, TMP / "leak-dst")
+ok("TESTTOKENVALUE" not in (TMP / "leak-dst/handoff.md").read_text(), "che khi chép output agent")
+ok("TESTTOKENVALUE" not in (ach.read_agent_text(leak / "handoff.md", leak) or ""), "che khi đọc")
+g("checkout", "-q", "main")
+sb = commit({"backend/s.py": "x=1\n"}, "s base")
+sh = commit({"backend/s.py": "TOKEN='sk-ant-oat01-TESTTOKENVALUE0123456789abcdef'\n"}, "s leak")
+gd = ach.run_guard({"plan": {"nodes": [{"id": "T1", "allowed_paths": ["backend/**"]}]}}, "T1", sb, sh, {})
+ok(any(v["kind"] == "secret_in_diff" for v in gd["violations"]), gd["violations"])
+del os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
+
 print(f"OK {N} assertions  ({TMP})")
 shutil.rmtree(TMP, ignore_errors=True)

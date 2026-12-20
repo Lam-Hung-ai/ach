@@ -53,7 +53,7 @@ người gọi.
 ach doctor                                   # xem còn thiếu gì (Python ≥ 3.13, sbx, policy, chuỗi event, kg-check)
 ach policy-sync --init deny-all --apply      # network deny-all + chỉ mở Anthropic; settings bảo mật; lỗi thì exit 1
 sbx daemon restart                           # để ssh.agentForwardingEnabled=false có hiệu lực
-sbx secret set anthropic                     # API key, proxy chèn vào; agent chỉ thấy sentinel
+sbx secret set anthropic                     # API key, proxy chèn vào; agent chỉ thấy sentinel (hoặc auth: oauth_env, dưới)
 ach template-build                           # ~10 phút: uv/Python 3.14 dùng chung, Node 24/pnpm, PostgreSQL 18, dbmate,
                                              # user achapp/achrunner, /opt/ach-runner (pytest, httpx). Template cũ: dựng lại.
 ach skills-sync                              # sinh skill vào repo dự án
@@ -61,8 +61,16 @@ ach skills-sync                              # sinh skill vào repo dự án
 ach doctor
 ```
 
-Credential: **không** `/login` trong sandbox (token sẽ nằm trong VM nơi agent có sudo). Dùng `sbx secret set
-anthropic`. Codex: dùng cơ chế secret/proxy của sbx nếu có cho OpenAI; nếu không, coi sandbox codex là có giữ
+Credential: **không** `/login` trong sandbox. Hai cách, chọn trong `ach.yaml`:
+- Mặc định (bỏ trống `auth`): API key qua proxy, `sbx secret set anthropic`. Credential không vào VM.
+- `auth: oauth_env`: token subscription từ `claude setup-token`, export trên host (`CLAUDE_CODE_OAUTH_TOKEN`). Proxy
+  của sbx chỉ chèn `x-api-key` nên không dùng được cho OAuth token (đã thử: 401). Host truyền token bằng
+  `sbx create -e CLAUDE_CODE_OAUTH_TOKEN` (chỉ tên biến, giá trị không lên dòng lệnh) vào VM của các vai có agent
+  (plan, plan-review, hidden, exec, critic, summary, retro, escalate, bootstrap) và bỏ `apiKeyHelper` của kit
+  claude. Sandbox verify/probe/curate không bao giờ nhận token. Đánh đổi: token nằm trong VM nơi agent có sudo.
+  Bù lại: network deny-all (chỉ host Anthropic), guard CHẶN diff và plan có chuỗi giống credential, host che
+  chuỗi đó (theo mẫu và theo đúng giá trị token) mỗi khi đọc hay chép output của agent. Chạy `ach` từ shell đã có
+  biến (mở shell mới sau khi sửa `~/.bashrc`). Codex: dùng cơ chế secret/proxy của sbx nếu có cho OpenAI; nếu không, coi sandbox codex là có giữ
 credential và không dùng codex cho vai đọc repo hay tài liệu không tin cậy (retro, bootstrap, exception-card).
 
 Trước khi tạo bất kỳ sandbox nào, host kiểm (preflight): global policy đã khởi tạo, không phải `allow-all` hay
