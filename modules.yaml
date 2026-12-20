@@ -1,0 +1,18 @@
+# Risk tag và class tối thiểu theo module. Nằm ở đây (không phải MODULE.yaml trong
+# repo) để Executor không sửa được điều kiện rủi ro của chính nó.
+schema_version: 1
+modules:
+  auth:          {path: "backend/src/app/modules/auth/**",          risk_tags: [authn],            min_risk_class: R3}
+  authorization: {path: "backend/src/app/modules/authorization/**", risk_tags: [authz],            min_risk_class: R3}
+  llm:           {path: "backend/src/app/modules/llm/**",           risk_tags: [secrets],          min_risk_class: R2}
+  organizations: {path: "backend/src/app/modules/organizations/**", risk_tags: [tenant],           min_risk_class: R2}
+  members:       {path: "backend/src/app/modules/members/**",       risk_tags: [tenant],           min_risk_class: R2}
+  shares:        {path: "backend/src/app/modules/shares/**",        risk_tags: [public_access],    min_risk_class: R2}
+  files:         {path: "backend/src/app/modules/files/**",         risk_tags: [storage],          min_risk_class: R1}
+  conversations: {path: "backend/src/app/modules/conversations/**", risk_tags: [],                 min_risk_class: R1}
+  folders:       {path: "backend/src/app/modules/folders/**",       risk_tags: [],                 min_risk_class: R1}
+  workspaces:    {path: "backend/src/app/modules/workspaces/**",    risk_tags: [tenant],           min_risk_class: R1}
+  users:         {path: "backend/src/app/modules/users/**",         risk_tags: [pii],              min_risk_class: R2}
+  ai:            {path: "backend/src/app/modules/ai/**",            risk_tags: [external_calls],   min_risk_class: R1}
+  frontend:      {path: "frontend/src/**",                          risk_tags: [user_surface],     min_risk_class: R1}
+  docs:          {path: "docs/**",                                  risk_tags: [],                 min_risk_class: R0}

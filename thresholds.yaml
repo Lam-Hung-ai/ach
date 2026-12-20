@@ -1,0 +1,29 @@
+# Ngưỡng theo risk class. Giai đoạn MVP: mọi merge đều do người quyết, các số
+# p_max và shadow_samples chỉ để ghi lại mục tiêu, chưa dùng để tự động hóa.
+schema_version: 1
+classes:
+  R0: {layers: [A, B, C],          critic: false, p_max: 0.015, shadow_samples: 200}
+  R1: {layers: [A, B, C, F, G],    critic: true,  p_max: 0.01,  shadow_samples: 300}
+  R2: {layers: [A, B, C, D, E, F, G, J], critic: true, p_max: 0.006, shadow_samples: 500}
+  R3: {layers: [A, B, C, D, E, F, G, H, J, K], critic: true, human_approval: true}
+  R4: {layers: [A, B, C, D, E, F, G, H, I, J, K], critic: true, human_approval: true, two_person: true}
+
+# Ngân sách cho mỗi sandbox (truyền vào sbx --cpus/--memory) và verify.
+budgets:
+  executor: {cpus: 4, memory: 8g}
+  verifier: {cpus: 4, memory: 8g, check_timeout_s: 1800}
+  agent:    {cpus: 2, memory: 4g}     # planner, hidden-writer, critic, summary
+
+# Từ risk class này trở lên, freeze cần plan-review đạt (hoặc waiver có lý do).
+plan_review_from: R2
+
+# SLA trả lời exception card theo risk class (ghi vào facts.yaml cho người quyết).
+escalation_sla: {R0: "3 ngày làm việc", R1: "2 ngày làm việc", R2: "1 ngày làm việc", R3: "4 giờ", R4: "theo lịch trực"}
+
+# Bảng điểm → class cho skill impact (B, D, S, I, V, N, A: mỗi yếu tố 0–3). Áp dụng theo thứ tự, dòng đầu khớp thắng.
+# Class đề xuất = max(class theo bảng, hard rule). Policy owner hiệu chỉnh khi có dữ liệu.
+score_to_class:
+  - {when: "S == 3 or D == 3", class: R3}
+  - {when: "any == 3 or count(>= 2) >= 2", class: R2}
+  - {when: "any == 2", class: R1}
+  - {when: "otherwise", class: R0}

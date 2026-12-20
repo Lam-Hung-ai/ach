@@ -1,0 +1,33 @@
+# Network policy cho sandbox. `ach policy-sync` in ra (hoặc --apply) các lệnh sbx.
+# Nền: deny-all. Chỉ mở đúng host cần cho từng vai.
+schema_version: 1
+base_preset: deny-all
+
+# Áp dụng cho mọi sandbox (global). Chỉ Claude cần, vì mọi vai agent đều gọi model.
+global_allow:
+  - api.anthropic.com
+  - console.anthropic.com
+  - platform.claude.com
+  - claude.ai
+
+# Thêm theo từng sandbox, ngay sau khi tạo.
+role_allow:
+  plan:     [pypi.org, files.pythonhosted.org, registry.npmjs.org]   # diagnose/impact cần dependency để chạy probe
+  exec:     [pypi.org, files.pythonhosted.org, registry.npmjs.org, fonts.googleapis.com, fonts.gstatic.com]
+  verify:   [pypi.org, files.pythonhosted.org, registry.npmjs.org, fonts.googleapis.com, fonts.gstatic.com]
+  template: ["**"]   # chỉ sandbox dựng template, bị xóa ngay sau khi lưu
+
+# Chặn theo từng sandbox. Sandbox verify chạy code candidate nên không được tới model API
+# (secret anthropic do proxy chèn vào mọi request tới các host này).
+role_deny:
+  verify: [api.anthropic.com, console.anthropic.com, platform.claude.com, claude.ai]
+
+# sbx settings cần cho ranh giới quyền.
+settings:
+  ssh.agentForwardingEnabled: "false"   # agent không được nhờ SSH agent của host ký thay
+  skills.defaultMode: "off"             # skill đi qua repo/.claude/skills, không qua store chung
+  clipboard.textCopy: "false"
+
+# Thêm theo agent chạy trong sandbox (ach sandbox … --agent codex). Claude đã có trong global_allow.
+agent_allow:
+  codex: [api.openai.com, auth.openai.com, chatgpt.com]
