@@ -1,0 +1,16 @@
+# Cấu hình máy chạy ACH MVP. File này nằm ngoài mọi repo: nó mô tả máy này,
+# không mô tả dự án hay policy.
+project: full_stack_ai_agent
+repo: full_stack_ai_agent          # đường dẫn tương đối tới ACH root
+template: ach-dev:v1               # template sbx có sẵn toolchain (ach template-build)
+# Nhánh của repo dự án dùng làm base khi tạo work item mới. Để trống thì lấy
+# nhánh đang checkout trong repo dự án.
+base_branch: ""
+rulesync_version: 51.0.0       # pin chính xác; nâng version thì chạy skills-sync --check trước
+# Xác thực của agent Claude trong sandbox:
+#   (bỏ trống)  API key qua proxy của sbx: `sbx secret set anthropic`; credential không vào VM (khuyến nghị).
+#   oauth_env   token subscription (`claude setup-token`) lấy từ biến môi trường host lúc tạo sandbox, truyền bằng
+#               `sbx create -e <VAR>` vào VM của các vai có agent; sandbox verify không nhận. Proxy của sbx chỉ chèn
+#               x-api-key nên không dùng được cho OAuth token. Guard chặn diff có chuỗi giống credential.
+auth: oauth_env
+auth_env_var: CLAUDE_CODE_OAUTH_TOKEN
