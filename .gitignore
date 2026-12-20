@@ -1,4 +1,4 @@
-# Dữ liệu chạy và vault không bao giờ vào git (state, event, evidence, hidden test, regression).
+# Dữ liệu chạy và vault không bao giờ vào git (state, event, evidence, video, hidden test, regression).
 runtime/*
 !runtime/README.md
 vault/hidden/
@@ -7,7 +7,7 @@ vault/eval/
 ach-harness/.build/
 __pycache__/
 *.pyc
-# Ba repo độc lập (git riêng), không lồng vào repo gốc.
-/ach-policy/
-/ach-harness/
+.idea/
+.wt/
+# Repo dự án có repo git riêng (github.com/Lam-Hung-ai/full_stack_ai_agent), không lồng vào đây.
 /full_stack_ai_agent/
