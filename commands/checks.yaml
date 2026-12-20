@@ -1,0 +1,106 @@
+# Lệnh tin cậy cho verifier. Check registry trong repo trỏ tới đây qua
+# `command_ref: harness:<id>`.
+#
+# Quy tắc: không gọi `npm run`, `pnpm <script>` hay script do candidate định nghĩa.
+# Gọi thẳng binary. Cấu hình của tool vẫn đọc từ repo (pyproject, eslint.config…);
+# vì vậy guard CHẶN mọi diff chạm nhóm verifier_config/dependency (ach-policy/protected-paths.yaml)
+# trừ khi node trong plan đã khai `change_kinds` tương ứng (freeze do người duyệt, sàn R2).
+#
+# junit: true → lệnh ghi JUnit XML vào {junit} (thư mục /ach/results của sandbox verify). Verifier đọc số test
+# thật: exit 0 mà 0 test là `no_tests`; hidden test không có trong junit là `not_collected`.
+#
+# Mỗi lệnh chạy bằng `bash -c` (sau khi source /etc/sandbox-persistent.sh) trong sandbox verify, cwd = <tree>/<cwd>.
+# {targets} được thay bằng danh sách target của node trong plan (hoặc default). {junit}: đường file junit.
+schema_version: 1
+
+# Verifier black-box cho hidden test API (chạy trong sandbox riêng):
+#   app candidate chạy dưới user `achapp` (không sudo) bằng launcher của harness (sandbox/blackbox_app.py),
+#   hidden test chạy dưới user `achrunner` (home 700) bằng venv /opt/ach-runner, chỉ gọi HTTP tới {port}.
+#   Hidden test được cài cho achrunner TRƯỚC khi bất kỳ code candidate nào chạy trong sandbox đó; junit do
+#   achrunner ghi trong home của nó, host đọc qua `sudo -u achrunner cat`. App không đọc được test, không ghi được kết quả.
+blackbox:
+  backend:
+    cwd: backend
+    port: 8765
+    setup: uv sync --frozen
+    start: uv run --frozen --no-sync python /opt/ach/blackbox_app.py --port {port}
+    health: http://127.0.0.1:{port}/health
+    health_timeout_s: 120
+
+setup:
+  backend:
+    cwd: backend
+    cmd: uv sync --frozen
+  frontend:
+    cwd: frontend
+    cmd: pnpm install --frozen-lockfile --ignore-scripts
+
+commands:
+  be-pyrefly:
+    area: backend
+    cwd: backend
+    cmd: uv run --frozen --no-sync pyrefly check
+  be-ruff:
+    area: backend
+    cwd: backend
+    cmd: uv run --frozen --no-sync ruff check --output-format=concise src tests
+  be-ruff-format:
+    area: backend
+    cwd: backend
+    cmd: uv run --frozen --no-sync ruff format --check src tests
+  be-pytest:
+    area: backend
+    cwd: backend
+    # Test tự dựng PostgreSQL tạm bằng initdb/pg_ctl (template cài postgresql-18).
+    cmd: PATH=/usr/lib/postgresql/18/bin:$PATH uv run --frozen --no-sync pytest -q -p no:cacheprovider --junitxml={junit} {targets}
+    junit: true
+    default_targets: ""
+  be-pytest-hidden:
+    area: backend
+    cwd: backend
+    # -o addopts= : bỏ addopts mà candidate có thể đã thêm vào pyproject.
+    cmd: PATH=/usr/lib/postgresql/18/bin:$PATH uv run --frozen --no-sync pytest -q -p no:cacheprovider -o addopts= --junitxml={junit} {targets}
+    junit: true
+  be-blackbox-hidden:
+    area: backend
+    cwd: backend
+    blackbox: backend
+    junit: true
+    # Chạy dưới achrunner, cwd = ~/hidden/backend (chỉ có file hidden, không có code app hay conftest của repo).
+    cmd: ACH_BASE_URL=http://127.0.0.1:{port} /opt/ach-runner/bin/pytest -q -p no:cacheprovider --rootdir=. -o addopts= --timeout=120 --junitxml={junit} {targets}
+  be-openapi-contract:
+    area: frontend
+    cwd: frontend
+    # Client sinh từ backend phải trùng với client đã commit (giống job `contract` của CI).
+    cmd: >-
+      rm -rf /tmp/gen-before && cp -r src/generated /tmp/gen-before &&
+      mkdir -p src/generated/api &&
+      (cd ../backend && DATABASE_URL=postgresql+psycopg://ci:ci@localhost:5432/ci
+       JWT_SECRET=ci-only-placeholder-secret-not-used-0123456789
+       uv run --frozen --no-sync openapi) > src/generated/api/openapi.json &&
+      ./node_modules/.bin/orval &&
+      diff -r /tmp/gen-before src/generated
+    needs_setup: [backend, frontend]
+  fe-eslint:
+    area: frontend
+    cwd: frontend
+    cmd: ./node_modules/.bin/eslint
+  fe-typecheck:
+    area: frontend
+    cwd: frontend
+    cmd: ./node_modules/.bin/next typegen && ./node_modules/.bin/tsc --noEmit
+  fe-vitest:
+    area: frontend
+    cwd: frontend
+    cmd: ./node_modules/.bin/vitest run --reporter=default --reporter=junit --outputFile.junit={junit} {targets}
+    junit: true
+    default_targets: ""
+  fe-vitest-hidden:
+    area: frontend
+    cwd: frontend
+    cmd: ./node_modules/.bin/vitest run --reporter=default --reporter=junit --outputFile.junit={junit} {targets}
+    junit: true
+  fe-build:
+    area: frontend
+    cwd: frontend
+    cmd: NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build

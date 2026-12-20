@@ -1,0 +1,12 @@
+# Reference dùng chung → skill nhận bản sao trong references/.
+# `ach skills-sync` ráp skills-src thành .build/rulesync rồi chạy rulesync.
+# Một nguồn duy nhất: sửa ở shared/, không sửa bản trong references/ của từng skill.
+corners.md:           [clarify, plan-review, hidden-tests, critic]
+contract-format.md:   [clarify, plan-review]
+plan-format.md:       [plan-dag, plan-review]
+question-protocol.md: [clarify, diagnose, impact, plan-dag, knowledge-bootstrap]
+evidence-ladder.md:   [diagnose, impact, plan-review, critic, evidence-summary, retro, knowledge-bootstrap]
+test-quality.md:      [hidden-tests, execute-node, critic]
+principles.md:        [execute-node, critic]
+reward-hacking.md:    [critic]
+security-lens.md:     [critic]
