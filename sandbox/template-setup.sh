@@ -97,6 +97,9 @@ sudo chmod -R a+rX /opt/ms-playwright /opt/ach-e2e /opt/ach
 chrome-devtools-mcp --help 2>&1 | grep -q -- 'usageStatistics' \
   || echo "CẢNH BÁO: chrome-devtools-mcp không có --usage-statistics (kiểm BROWSER_MCP trong bin/ach)" >&2
 
+log "Codex CLI (critic --agent codex trên template này)"
+sudo npm install -g --no-audit --no-fund "@openai/codex@${CODEX_VERSION:-0.179.0}"
+
 log "dbmate ${DBMATE_VERSION}"
 arch="$(dpkg --print-architecture)"
 sudo curl -fsSL -o /usr/local/bin/dbmate \

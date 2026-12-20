@@ -306,8 +306,32 @@ def secret_values() -> list[str]:
         var = cfg().get("auth_env_var", "CLAUDE_CODE_OAUTH_TOKEN")
     except AchError:
         var = "CLAUDE_CODE_OAUTH_TOKEN"
-    names = [var, "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"]
-    return [v for v in (os.environ.get(n, "") for n in names) if len(v) >= 16]
+    names = [var, "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"]
+    vals = [v for v in (os.environ.get(n, "") for n in names) if len(v) >= 16]
+    return vals + codex_auth_values()
+
+
+CODEX_AUTH = Path.home() / ".codex" / "auth.json"
+
+
+def codex_auth_values() -> list[str]:
+    """Token trong ~/.codex/auth.json (khi ach.yaml codex_auth: file): che và chặn như token Claude."""
+    try:
+        if cfg().get("codex_auth") != "file" or not CODEX_AUTH.is_file():
+            return []
+        data = json.loads(CODEX_AUTH.read_text())
+    except (AchError, OSError, ValueError):
+        return []
+    out = []
+
+    def walk(v):
+        if isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, str) and len(v) >= 24:
+            out.append(v)
+    walk(data)
+    return out
 
 
 def mask_text(t: str) -> str:
@@ -646,6 +670,15 @@ def sbx_create(name: str, workspace: Path, mounts: list[str], *, clone=False, te
                          "&& ! grep -q apiKeyHelper ~/.claude/settings.json")
         if r.returncode != 0:
             die(f"không bỏ được apiKeyHelper trong {name}: agent sẽ không xác thực được bằng OAuth token")
+    if agent == "codex" and agent_auth and cfg().get("codex_auth") == "file":
+        # Codex đăng nhập ChatGPT trên host: chép auth.json vào VM (người vận hành đã chọn, như oauth_env của Claude).
+        if not CODEX_AUTH.is_file():
+            die(f"ach.yaml codex_auth: file nhưng không có {CODEX_AUTH} (chạy codex login trên host)")
+        sbx("cp", str(CODEX_AUTH), f"{name}:/tmp/ach-codex-auth.json")
+        r = sbx_sh(name, "mkdir -p ~/.codex && install -m 600 /tmp/ach-codex-auth.json ~/.codex/auth.json "
+                         "&& rm -f /tmp/ach-codex-auth.json")
+        if r.returncode != 0:
+            die(f"không chép được auth Codex vào {name}")
     if agent == "codex":
         # backend/AGENTS.md lớn hơn giới hạn 32 KiB mặc định của Codex.
         sbx_sh(name, "mkdir -p ~/.codex && grep -q project_doc_max_bytes ~/.codex/config.toml 2>/dev/null "
@@ -1704,6 +1737,13 @@ BROWSER_MCP = {
 def setup_browser_tools(name: str, agent: str) -> None:
     """Executor và critic: Playwright MCP + Chrome DevTools MCP, kèm ach-devstack để chạy app thật trong VM.
     Thứ agent tự xem qua trình duyệt chỉ là tự kiểm; video nghiệm thu do verifier của host quay."""
+    if agent == "codex":
+        # Template dựng từ kit Claude không có binary codex: cài đúng bản đã ghim (gọi sau khi đã mở mạng của vai).
+        ver = cfg().get("codex_version", "0.179.0")
+        r = sbx_sh(name, f"command -v codex >/dev/null || sudo npm install -g --no-audit --no-fund @openai/codex@{ver}",
+                   timeout=600)
+        if r.returncode != 0:
+            die(f"không cài được codex {ver} trong {name}: {(r.stdout or '')[-300:]}{(r.stderr or '')[-300:]}")
     have = sbx_sh(name, "command -v playwright-mcp && command -v chrome-devtools-mcp && test -x /opt/ach/chromium")
     if have.returncode != 0:
         warn(f"template {cfg()['template']} chưa có Playwright/Chrome DevTools MCP: chạy ach template-build rồi tạo lại "
